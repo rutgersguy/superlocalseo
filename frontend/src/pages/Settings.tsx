@@ -1677,6 +1677,7 @@ function KeywordsTab({ isAdmin, onGoToLocations }: { isAdmin: boolean; onGoToLoc
 // ─── Billing tab ─────────────────────────────────────────────────────────────
 
 interface BillingStatus {
+  billingIssue?: 'SUBSCRIPTION_MISSING' | null;
   planKey: PlanKey; interval: BillingInterval; pricingVersion: string; limits: PlanDefinition;
   discount?: string | null; lastInvoiceDiscount?: string | null;
   resourceUsage?: { keywords: Array<{locationId: string; name: string; used: number}>; seats: number };
@@ -1822,12 +1823,13 @@ function BillingTab({ onGoToLocations, isPlatformAdmin }: { onGoToLocations: () 
   const billing = data?.data;
   if (!billing) return <p role={error ? 'alert' : 'status'}>{error ? 'Billing could not be loaded. Please refresh.' : 'Loading billing…'}</p>;
   const legacy = billing.pricingVersion === 'legacy';
-  const active = billing.status === 'active';
+  const active = billing.status === 'active' && !billing.billingIssue;
   const trial = billing.status === 'trialing';
   const current = billing.currentPrice;
   return <div className="space-y-6">
+    {billing.billingIssue && <p role="alert">We could not find your previous subscription. {legacy ? <>Contact <a className="underline" href="mailto:hello@superlocalseo.com">support</a> to review your existing billing.</> : 'Choose a plan below to restart billing. We will check for an existing subscription before creating another.'}</p>}
     <section className="rounded-xl border border-slate-200 p-5 space-y-3">
-      <h2 className="font-semibold text-lg">{trial ? 'Your Pro trial' : `${billing.limits.name} plan`} · {billing.status}</h2>
+      <h2 className="font-semibold text-lg">{trial ? 'Your Pro trial' : `${billing.limits.name} plan`} · {billing.billingIssue ? 'billing needs review' : billing.status}</h2>
       {trial ? <p>{billing.trialDaysLeft} days remaining. No card required during your trial.</p> : current && <p>{money(current.amount, current.currency)}/{current.interval === 'year' ? 'year' : 'month'} before discounts</p>}
       {legacy && <p>Your existing pricing and billing state are preserved.</p>}
       {billing.interval === 'year' && !legacy && <p>Annual billing includes two months free: twelve months for the price of ten.</p>}

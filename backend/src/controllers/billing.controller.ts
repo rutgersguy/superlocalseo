@@ -1,3 +1,4 @@
+import { isMissingStripeResource, stripeDate } from '../services/stripe-values';
 import { checkoutSelection, previewCheckout, resolvePromotion, signCheckoutPreview, verifyCheckoutPreview, discountLabel } from '../services/checkout-preview';
 import { randomUUID } from 'crypto';
 import { catalog, isPlanKey, planFor, BillingInterval } from '../config/plans';
@@ -20,16 +21,22 @@ export async function status(req: Request, res: Response, next: NextFunction): P
     const locationCount = await db('active_locations as locations').where({ client_id: req.clientId }).count('id as cnt').first();
     const locCount = parseInt(String((locationCount as any)?.cnt ?? 0), 10);
 
+    let billingIssue: 'SUBSCRIPTION_MISSING' | null = null;
     let discount: string | null = null;
     let lastInvoiceDiscount: string | null = null;
     let currentPrice: { amount: number; interval: string; currency: string } | null = null;
     if (client.stripe_subscription_id) {
-      const sub = await stripe.subscriptions.retrieve(client.stripe_subscription_id as string, { expand: ['discounts', 'latest_invoice.discount'] });
-      const activeDiscount = sub.discounts?.find(d => typeof d !== 'string');
-      if (activeDiscount && typeof activeDiscount !== 'string') discount = discountLabel(activeDiscount.coupon);
-      const latest = typeof sub.latest_invoice === 'object' ? sub.latest_invoice : null;
-      if (latest?.discount) lastInvoiceDiscount = discountLabel(latest.discount.coupon);
-      currentPrice = { amount: sub.items.data.reduce((sum, i) => sum + (i.price.unit_amount ?? 0) * (i.quantity ?? 1), 0), interval: sub.items.data[0]?.price.recurring?.interval ?? 'month', currency: sub.currency };
+      try {
+        const sub = await stripe.subscriptions.retrieve(client.stripe_subscription_id as string, { expand: ['discounts', 'latest_invoice.discount'] });
+        const activeDiscount = sub.discounts?.find(d => typeof d !== 'string');
+        if (activeDiscount && typeof activeDiscount !== 'string') discount = discountLabel(activeDiscount.coupon);
+        const latest = typeof sub.latest_invoice === 'object' ? sub.latest_invoice : null;
+        if (latest?.discount) lastInvoiceDiscount = discountLabel(latest.discount.coupon);
+        currentPrice = { amount: sub.items.data.reduce((sum, i) => sum + (i.price.unit_amount ?? 0) * (i.quantity ?? 1), 0), interval: sub.items.data[0]?.price.recurring?.interval ?? 'month', currency: sub.currency };
+      } catch (e) {
+        if (!isMissingStripeResource(e)) throw e;
+        billingIssue = 'SUBSCRIPTION_MISSING';
+      }
     }
     const keywordCounts = await db('active_locations as locations').leftJoin('keywords', 'keywords.location_id', 'locations.id')
       .where('locations.client_id', req.clientId).groupBy('locations.id', 'locations.name').select('locations.id as locationId', 'locations.name').count('keywords.id as used');
@@ -39,7 +46,7 @@ export async function status(req: Request, res: Response, next: NextFunction): P
       planKey: planFor(client).key,
       pricingVersion: client.pricing_version,
       interval: client.billing_interval ?? 'month',
-      currentPrice, discount, lastInvoiceDiscount,
+      currentPrice, discount, lastInvoiceDiscount, billingIssue,
       limits: planFor(client),
       usage: await db('plan_usage').where({ client_id: req.clientId, period: new Date().toISOString().slice(0, 7) }).select('scope', 'metric', 'used'),
       status: client.subscription_status,
@@ -48,7 +55,7 @@ export async function status(req: Request, res: Response, next: NextFunction): P
       trialDaysLeft: client.subscription_status === 'trialing' ? trialDaysLeft : null,
       locationsLimit: client.locations_limit ?? 1,
       locationCount: locCount,
-      currentPeriodEnd: client.subscription_current_period_end ?? null,
+      currentPeriodEnd: billingIssue ? null : client.subscription_current_period_end ?? null,
       paymentFailedAt: client.payment_failed_at ?? null,
       publishableKey: config.stripe.publishableKey,
       productLine: (client.product_line as string | null) ?? 'pro',
@@ -99,9 +106,14 @@ export async function subscriptionIntent(req: Request, res: Response, next: Next
         return { clientId: client.id, attempt: client.pending_checkout, existing: false as const };
       }
       if (client.stripe_subscription_id) {
-        const existing = await stripe.subscriptions.retrieve(client.stripe_subscription_id as string, { expand: ['discounts', 'latest_invoice.discount'] });
-        if (['active', 'trialing', 'past_due', 'unpaid', 'paused'].includes(existing.status)) return { existing: true as const };
-        if (existing.status === 'incomplete') await stripe.subscriptions.cancel(existing.id);
+        // Only a confirmed missing reference may enter customer reconciliation.
+        // Connection/auth failures must never trigger a replacement subscription.
+        const existing = await stripe.subscriptions.retrieve(client.stripe_subscription_id as string, { expand: ['discounts', 'latest_invoice.discount'] }).catch(e => {
+          if (!isMissingStripeResource(e)) throw e;
+          return null;
+        });
+        if (existing && ['active', 'trialing', 'past_due', 'unpaid', 'paused'].includes(existing.status)) return { existing: true as const };
+        if (existing?.status === 'incomplete') await stripe.subscriptions.cancel(existing.id);
       }
       const customerId = await getOrCreateStripeCustomer(req.userId!, user.email as string, trx);
       const currentQuote = await previewCheckout(customerId, checkoutSelection(req.body));
@@ -133,7 +145,7 @@ export async function subscriptionIntent(req: Request, res: Response, next: Next
             subscription_status: 'active', product_line: plan === 'starter' ? 'lite' : 'pro',
             plan_key: plan, pricing_version: catalog.version, billing_interval: interval,
             locations_limit: definition.includedLocations + extraLocations,
-            subscription_current_period_end: new Date(intent.currentPeriodEnd * 1000), payment_failed_at: null,
+            subscription_current_period_end: stripeDate(intent.currentPeriodEnd), payment_failed_at: null,
           } : {}), updated_at: new Date(),
         });
         return { ...intent, existing: false as const };
