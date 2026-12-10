@@ -10,6 +10,7 @@ import { QrCode, Download, Trash2, Plus, AlertCircle, CheckCircle2, ExternalLink
 import { apiFetch, fetcher } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import { useClient } from '../hooks/useClient';
+import { useBillingSelection } from '../hooks/useBillingSelection';
 import UnauditedDirectories from '../components/UnauditedDirectories';
 import { INDUSTRY_GROUPS } from '../config/industries';
 import { canUseFeature } from '../config/planFeatures';
@@ -1816,8 +1817,7 @@ function WhiteLabelSection() {
 function BillingTab({ onGoToLocations, isPlatformAdmin }: { onGoToLocations: () => void; isPlatformAdmin: boolean }) {
   const { data, error } = useSWR<BillingResponse>('/billing/status', fetcher, { refreshInterval: 30000 });
   const { data: locData } = useSWR<{ data: Location[] }>('/locations', fetcher);
-  const [plan, setPlan] = useState<PlanKey>('pro');
-  const [interval, setInterval] = useState<BillingInterval>('month');
+  const { plan, interval, setPlan, setInterval } = useBillingSelection();
   const [portalError, setPortalError] = useState('');
   const billing = data?.data;
   if (!billing) return <p role={error ? 'alert' : 'status'}>{error ? 'Billing could not be loaded. Please refresh.' : 'Loading billing…'}</p>;
@@ -1838,7 +1838,7 @@ function BillingTab({ onGoToLocations, isPlatformAdmin }: { onGoToLocations: () 
       {portalError && <p role="alert" className="text-red-700">{portalError}</p>}
     </section>
     {active && billing.canManageBilling && !legacy && <BillingChanges currentPlan={billing.planKey} currentInterval={billing.interval} capacity={billing.locationsLimit} locations={locData?.data ?? []} publishableKey={billing.publishableKey} onLocations={onGoToLocations} />}
-    {!active && !legacy && <><PlanPicker plan={plan} interval={interval} onPlan={setPlan} onInterval={setInterval} /><a href="/billing?subscribe=1" onClick={() => { localStorage.setItem('selectedPlan', plan); localStorage.setItem('selectedInterval', interval); }} className="inline-block rounded-lg bg-brand-500 text-white px-4 py-3">Continue with {plan}</a></>}
+    {!active && !legacy && <><PlanPicker plan={plan} interval={interval} onPlan={setPlan} onInterval={setInterval} /><a href={`/billing?subscribe=1&plan=${plan}&interval=${interval}`} className="inline-block rounded-lg bg-brand-500 text-white px-4 py-3">Continue with {plan}</a></>}
     {!legacy && <section className="rounded-xl border p-5 text-sm space-y-2"><h3 className="font-semibold">Your usage limits</h3>{billing.status === 'trialing' && <p>These are your current Pro trial limits. Starter has lower limits after you choose that paid plan.</p>}<p>Per location: {billing.limits.keywords} keywords, {billing.limits.competitors} competitors, {billing.limits.gridScans} geo-grid scans, {billing.limits.reviewRequests} email review requests and {billing.limits.aiChecks} AI checks per calendar month. Keyword and competitor counts are stored-item limits; the others reset monthly (UTC).</p><p>{billing.limits.teamSeats} team seats per account, including the owner. SMS is not enabled. Provider failures may consume scan allowance; no automatic overage charges.</p>
       {billing.resourceUsage && <div><p>{billing.resourceUsage.seats} of {billing.limits.teamSeats} team seats used, including the owner.</p>{billing.resourceUsage.keywords.map(k => <p key={k.locationId}>{k.name}: {k.used} of {billing.limits.keywords} keywords used.</p>)}</div>}
       {billing.usage?.length > 0 && <ul>{billing.usage.map(u => <li key={`${u.scope}-${u.metric}`}>{locData?.data.find(l => l.id === u.scope)?.name ?? 'Account'} · {u.metric.replace(/([A-Z])/g, ' $1').toLowerCase()}: {u.used} used this month</li>)}</ul>}

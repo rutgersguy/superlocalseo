@@ -1,3 +1,5 @@
+import { csvCell } from '../utils/csv';
+import { napVerdict } from '../services/measurement.service';
 import {z} from 'zod';
 import fs from 'fs';
 import { Request, Response, NextFunction } from 'express';
@@ -163,15 +165,6 @@ export async function view(req: Request, res: Response, next: NextFunction): Pro
 
 // ─── CSV helpers ─────────────────────────────────────────────────────────────────
 
-function csvCell(value: string | number | null | undefined): string {
-  if (value == null) return '';
-  const str = String(value);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 function csvRow(cells: (string | number | null | undefined)[]): string {
   return cells.map(csvCell).join(',');
 }
@@ -197,6 +190,8 @@ export async function exportRankings(req: Request, res: Response, next: NextFunc
         'ranking_snapshots.rank',
         'ranking_snapshots.url_ranked',
         'ranking_snapshots.search_engine',
+        'ranking_snapshots.geo_location',
+        'ranking_snapshots.rank_type',
         'ranking_snapshots.pulled_at',
       )
       .orderBy('ranking_snapshots.pulled_at', 'desc') as Array<{
@@ -205,10 +200,12 @@ export async function exportRankings(req: Request, res: Response, next: NextFunc
         rank: number | null;
         url_ranked: string | null;
         search_engine: string;
+        geo_location: string | null;
+        rank_type: string | null;
         pulled_at: Date;
       }>;
 
-    const headers = ['Date', 'Keyword', 'Location', 'Rank', 'Search Engine', 'Ranked URL'];
+    const headers = ['Date', 'Keyword', 'Location', 'Rank', 'Search Engine', 'Ranked URL', 'Search Area', 'Result Type', 'Observed At'];
     const data = rows.map((r) => [
       new Date(r.pulled_at).toISOString().split('T')[0],
       r.keyword,
@@ -216,6 +213,9 @@ export async function exportRankings(req: Request, res: Response, next: NextFunc
       r.rank,
       r.search_engine,
       r.url_ranked,
+      r.geo_location,
+      r.rank_type,
+      new Date(r.pulled_at).toISOString(),
     ]);
 
     sendCsv(res, 'rankings-history.csv', headers, data);
@@ -230,12 +230,15 @@ export async function exportKeywords(req: Request, res: Response, next: NextFunc
       .join('active_locations as locations', 'keywords.location_id', 'locations.id')
       .leftJoin(
         db('ranking_snapshots')
-          .select('keyword_id', 'location_id', 'rank', 'url_ranked', 'pulled_at')
-          .distinctOn(['keyword_id', 'location_id'])
+          .select('keyword_id', 'location_id', 'search_engine', 'geo_location', 'rank_type', 'rank', 'url_ranked', 'pulled_at')
+          .distinctOn(['keyword_id', 'location_id', 'search_engine', 'geo_location'])
           .orderBy([
             { column: 'keyword_id' },
             { column: 'location_id' },
+            { column: 'search_engine' },
+            { column: 'geo_location' },
             { column: 'pulled_at', order: 'desc' },
+            { column: 'id', order: 'desc' },
           ])
           .as('latest'),
         function () {
@@ -247,6 +250,9 @@ export async function exportKeywords(req: Request, res: Response, next: NextFunc
         'keywords.keyword',
         'locations.name as location',
         'latest.rank',
+        'latest.search_engine',
+        'latest.geo_location',
+        'latest.rank_type',
         'latest.url_ranked',
         'latest.pulled_at as last_checked',
         'keywords.created_at',
@@ -256,12 +262,15 @@ export async function exportKeywords(req: Request, res: Response, next: NextFunc
         keyword: string;
         location: string;
         rank: number | null;
+        search_engine: string | null;
+        geo_location: string | null;
+        rank_type: string | null;
         url_ranked: string | null;
         last_checked: Date | null;
         created_at: Date;
       }>;
 
-    const headers = ['Keyword', 'Location', 'Current Rank', 'Ranked URL', 'Last Checked', 'Date Added'];
+    const headers = ['Keyword', 'Location', 'Current Rank', 'Ranked URL', 'Last Checked', 'Date Added', 'Search Engine', 'Search Area', 'Result Type', 'Observation Status', 'Observed At'];
     const data = rows.map((r) => [
       r.keyword,
       r.location,
@@ -269,6 +278,11 @@ export async function exportKeywords(req: Request, res: Response, next: NextFunc
       r.url_ranked,
       r.last_checked ? new Date(r.last_checked).toISOString().split('T')[0] : null,
       new Date(r.created_at).toISOString().split('T')[0],
+      r.search_engine,
+      r.geo_location,
+      r.rank_type,
+      r.last_checked == null ? 'not_checked' : r.rank == null ? 'not_found' : 'ranked',
+      r.last_checked ? new Date(r.last_checked).toISOString() : null,
     ]);
 
     sendCsv(res, 'keywords.csv', headers, data);
@@ -334,11 +348,13 @@ export async function exportCitations(req: Request, res: Response, next: NextFun
         { column: 'citation_snapshots.location_id' },
         { column: 'citation_snapshots.directory' },
         { column: 'citation_snapshots.pulled_at', order: 'desc' },
+        { column: 'citation_snapshots.id', order: 'desc' },
       ])
       .select(
         'locations.name as location',
         'citation_snapshots.directory',
         'citation_snapshots.listed',
+        'citation_snapshots.verification_status',
         'citation_snapshots.nap_match',
         'citation_snapshots.nap_name_match',
         'citation_snapshots.nap_address_match',
@@ -352,7 +368,8 @@ export async function exportCitations(req: Request, res: Response, next: NextFun
         location: string;
         directory: string;
         listed: boolean;
-        nap_match: boolean;
+        nap_match: boolean | null;
+        verification_status: string | null;
         nap_name_match: boolean | null;
         nap_address_match: boolean | null;
         nap_phone_match: boolean | null;
@@ -367,22 +384,28 @@ export async function exportCitations(req: Request, res: Response, next: NextFun
       'Location', 'Directory', 'Listed', 'NAP Match',
       'Name Match', 'Address Match', 'Phone Match',
       'Listed Name', 'Listed Address', 'Listed Phone',
-      'Listing URL', 'Last Checked',
+      'Listing URL', 'Last Checked', 'Verification Status',
     ];
-    const data = rows.map((r) => [
-      r.location,
-      r.directory,
-      r.listed ? 'Yes' : 'No',
-      r.nap_match ? 'Yes' : 'No',
-      r.nap_name_match == null ? '' : r.nap_name_match ? 'Yes' : 'No',
-      r.nap_address_match == null ? '' : r.nap_address_match ? 'Yes' : 'No',
-      r.nap_phone_match == null ? '' : r.nap_phone_match ? 'Yes' : 'No',
-      r.listed_name,
-      r.listed_address,
-      r.listed_phone,
-      r.listing_url,
-      new Date(r.pulled_at).toISOString().split('T')[0],
-    ]);
+    const verdict = (value: boolean | null) => value == null ? 'Unknown' : value ? 'Yes' : 'No';
+    const data = rows.map((r) => {
+      const status = r.verification_status ?? (r.listed ? 'listed' : 'not_found');
+      const listed = status === 'listed';
+      return [
+        r.location,
+        r.directory,
+        listed ? 'Yes' : status === 'not_found' ? 'No' : 'Unverified',
+        verdict(listed ? napVerdict(r) : null),
+        verdict(listed ? r.nap_name_match : null),
+        verdict(listed ? r.nap_address_match : null),
+        verdict(listed ? r.nap_phone_match : null),
+        r.listed_name,
+        r.listed_address,
+        r.listed_phone,
+        r.listing_url,
+        new Date(r.pulled_at).toISOString().split('T')[0],
+        status,
+      ];
+    });
 
     sendCsv(res, 'citations.csv', headers, data);
   } catch (e) { next(e); }

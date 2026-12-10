@@ -8,6 +8,7 @@ const GOOGLE_AUTH_URL = '/api/auth/google';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../hooks/useAuth';
+import { saveBillingSelection } from '../hooks/useBillingSelection';
 
 const schema = z.object({
   businessName: z.string().min(1, 'Business name is required'),
@@ -44,8 +45,7 @@ export default function Register() {
     try {
       await registerUser(data.email, data.password, data.businessName);
       // Carry the chosen plan to the billing step after email verification.
-      localStorage.setItem('selectedPlan', selectedPlan);
-      localStorage.setItem('selectedInterval', interval);
+      saveBillingSelection(selectedPlan, interval);
       navigate('/registered', { state: { email: data.email } });
     } catch (err) {
       const e = err as Error & { code?: string; hint?: string };
@@ -94,10 +94,14 @@ export default function Register() {
             </div>
           )}
 
+          <p className="mb-5 text-sm text-slate-600">
+            By creating an account with email or Google, you agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="underline">Terms of Service</Link> and acknowledge the <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="underline">Privacy Policy</Link> (effective December 10, 2026).
+            Your selected plan is a preference for checkout, saved on this browser. The trial is free; starting a paid subscription requires a separate confirmation.
+          </p>
           {/* Google OAuth */}
           <a
             href={GOOGLE_AUTH_URL}
-            onClick={() => { localStorage.setItem('selectedPlan', selectedPlan); localStorage.setItem('selectedInterval', interval); }}
+            onClick={() => saveBillingSelection(selectedPlan, interval)}
             className="flex items-center justify-center gap-3 w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors mb-6"
           >
             <GoogleIcon />

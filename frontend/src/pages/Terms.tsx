@@ -1,9 +1,12 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import PreviousTerms from './legal/TermsMay2026';
 
-const EFFECTIVE_DATE = 'May 7, 2026';
+const EFFECTIVE_DATE = 'December 10, 2026';
 const CONTACT_EMAIL = 'hello@superlocalseo.com';
 
 export default function Terms() {
+  const [params] = useSearchParams();
+  if (params.get('version') === '2026-05-07') return <PreviousTerms />;
   return (
     <div className="min-h-screen bg-white text-slate-900">
       {/* Nav */}
@@ -21,6 +24,8 @@ export default function Terms() {
       <main className="max-w-3xl mx-auto px-6 py-16">
         <h1 className="text-4xl font-bold text-slate-900 mb-2">Terms of Service</h1>
         <p className="text-sm text-slate-500 mb-12">Effective {EFFECTIVE_DATE}</p>
+
+        <p className="mb-8 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">For new accounts created on or after December 10, 2026. Existing accounts remain under the previous terms until a change notice takes effect; material changes require the notice described in those terms. <Link className="underline" to="/terms?version=2026-05-07">Previous Terms of Service</Link></p>
 
         <div className="prose prose-slate max-w-none space-y-10">
 
@@ -78,22 +83,31 @@ export default function Terms() {
             <h2 className="text-xl font-semibold text-slate-900 mb-3">5. Subscription &amp; Billing</h2>
             <h3 className="text-base font-medium text-slate-800 mb-2">5.1 Plans and Fees</h3>
             <p className="text-slate-600 leading-relaxed mb-4">
-              Paid plans are billed monthly in advance. Your subscription renews automatically on
-              the same day each month unless you cancel before the renewal date. All fees are in
-              US dollars.
+              Paid plans offer monthly or annual billing, as selected and reviewed at checkout.
+              Monthly plans are charged for one month in advance; annual plans are charged for the
+              full year in advance. Your subscription renews automatically at the selected interval
+              unless you cancel before the renewal date shown in Billing. All fees are in US dollars.
+              You review the amount due and expected renewal before confirming, including a zero-dollar
+              first invoice. A promotion may apply only to the first invoice or continue for its stated
+              duration; later charges follow the terms shown in your quote. Selecting a plan during
+              signup does not start a paid subscription.
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">5.2 Additional Locations</h3>
             <p className="text-slate-600 leading-relaxed mb-4">
-              Each plan includes a base number of locations. Additional locations are billed as a
-              monthly add-on at the per-location rate for your plan tier. Add-on charges are
-              prorated for the remainder of the current billing cycle when a location is added
-              mid-period.
+              Each plan includes the location allowance shown in pricing. Eligible plans allow
+              additional locations billed at the monthly or annual rate for the selected interval.
+              Plan, interval and capacity changes require a reviewed quote and confirmation. The
+              quote shows applicable proration, discounts, the amount due and expected renewal.
+              A first-invoice-only promotion does not automatically discount later location additions.
+              When a capacity reduction leaves more active locations than allowed, you choose which to archive; archived location data
+              is preserved under our retention policy.
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">5.3 Payment Failure</h3>
             <p className="text-slate-600 leading-relaxed mb-4">
-              If payment fails, we will retry up to three times over seven days. If all retries fail,
-              your account will be suspended. Data is retained for 30 days after suspension, after
-              which we may permanently delete it. You can reactivate by updating your payment method.
+              If payment fails, paid access may be restricted while payment is outstanding.
+              Stripe manages payment retries and payment notices according to the subscription's
+              billing configuration. Use Billing to update your payment method and resolve unpaid
+              invoices. A failed payment does not itself request deletion of your account data.
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">5.4 Refunds</h3>
             <p className="text-slate-600 leading-relaxed">
@@ -108,8 +122,9 @@ export default function Terms() {
             <p className="text-slate-600 leading-relaxed">
               You may cancel your subscription at any time from the Billing section of Settings.
               Cancellation takes effect at the end of your current billing period. We do not charge
-              cancellation fees. After your access period ends you may request a data export within
-              30 days before your data is deleted.
+              cancellation fees. Cancellation stops future renewals; it does not itself request data
+              deletion. To request an export or deletion, contact hello@superlocalseo.com. Requests
+              are handled under the Privacy Policy, including its retention exceptions for billing records.
             </p>
           </section>
 

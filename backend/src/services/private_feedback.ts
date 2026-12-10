@@ -1,3 +1,5 @@
+import { csvCell } from '../utils/csv';
+export { csvCell } from '../utils/csv';
 import { z } from 'zod';
 
 export const feedbackFilter = z.object({
@@ -33,12 +35,6 @@ export function feedbackView(f: Record<string, any>, canManage: boolean) {
     notes: canManage ? f.follow_up_notes : undefined,
     version: f.follow_up_version, followUpUpdatedAt: f.follow_up_updated_at,
   };
-}
-// Quote every cell and neutralize spreadsheet formulas, including leading whitespace.
-export function csvCell(value: unknown): string {
-  let text = value == null ? '' : String(value);
-  if (/^[\s\uFEFF]*[=+\-@]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
-  return '"' + text.replace(/"/g, '""') + '"';
 }
 export function feedbackCsv(rows: Record<string, any>[]): string {
   const keys = ['id', 'source', 'locationId', 'campaignId', 'receivedAt', 'rating', 'message', 'contactName', 'contactEmail', 'contactPhone', 'contactConsent', 'status', 'assignedUserId'];

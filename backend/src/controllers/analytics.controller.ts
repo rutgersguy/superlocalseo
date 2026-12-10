@@ -1,3 +1,4 @@
+import { csvCell } from '../utils/csv';
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../db/connection';
@@ -182,13 +183,15 @@ export async function exportCsv(req: Request, res: Response, next: NextFunction)
           'locations.name as location',
           'ranking_snapshots.rank',
           'ranking_snapshots.search_engine as searchEngine',
+          'ranking_snapshots.geo_location as geoLocation',
+          'ranking_snapshots.rank_type as rankType',
           'ranking_snapshots.pulled_at as pulledAt',
         )
         .orderBy('ranking_snapshots.pulled_at', 'desc');
 
-      const header = 'keyword,location,rank,search_engine,pulled_at\n';
+      const header = 'keyword,location,rank,search_engine,pulled_at,geo_location,rank_type\n';
       const csv = header + rows.map((r: Record<string, unknown>) =>
-        [r.keyword, r.location, r.rank, r.searchEngine, r.pulledAt].map(csvEscape).join(','),
+        [r.keyword, r.location, r.rank, r.searchEngine, r.pulledAt, r.geoLocation, r.rankType].map(csvCell).join(','),
       ).join('\n');
 
       res.setHeader('Content-Type', 'text/csv');
@@ -202,7 +205,7 @@ export async function exportCsv(req: Request, res: Response, next: NextFunction)
 
       const header = 'platform,author_name,rating,status,sentiment,review_date,body\n';
       const csv = header + rows.map((r: Record<string, unknown>) =>
-        [r.platform, r.author_name, r.rating, r.status, r.sentiment, r.review_date, r.body].map(csvEscape).join(','),
+        [r.platform, r.author_name, r.rating, r.status, r.sentiment, r.review_date, r.body].map(csvCell).join(','),
       ).join('\n');
 
       res.setHeader('Content-Type', 'text/csv');
@@ -221,13 +224,4 @@ export async function citationTrend(req: Request, res: Response, next: NextFunct
 
     ok(res, { series, days });
   } catch (e) { next(e); }
-}
-
-function csvEscape(v: unknown): string {
-  if (v == null) return '';
-  const s = String(v);
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
 }
