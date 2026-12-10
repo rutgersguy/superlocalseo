@@ -1,5 +1,8 @@
 # Commercial release status
 
+**December 10 deployed update:** PR #243 (`5a9c9f5`) fixes checkout intent, versioned policies, Stripe route deduplication and CSV accuracy. Final CI: 698 tests / 76 suites; production checks pass. Six review imports are restored and 44 saved report periods reconcile. Actual TEST browser payment/hosted receipts pass; #200 records portal/recovery closeout. Unrestricted launch still requires owner onboarding and two-business campaign acceptance in #242. See [QA-242](QA-242.md) for deployment, verification and rollback evidence.
+
+
 ## December 10, 2026 launch pass
 
 See [current QA and remaining gates](QA-242.md) and [issue #242](https://github.com/rutgersguy/superlocalseo/issues/242). October #241 code fixes are historical completed work, with five business identity confirmations remaining. December 9 acquisition, report-email and password-recovery acceptance supersedes the older pending notes below. The December 10 pass repairs billing preference loss and public policy disclosures, and discovered/restored REST credentials after the provider rejected the old AI Hub keys. Campaign/operator and hosted Stripe acceptance remain explicit gates; do not treat the September tables below as the current defect list.
