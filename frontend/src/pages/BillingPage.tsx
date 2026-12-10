@@ -1,3 +1,4 @@
+import { useBillingSelection } from '../hooks/useBillingSelection';
 import { useState, useMemo } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { loadStripe } from '@stripe/stripe-js';
@@ -6,7 +7,7 @@ import { Lock } from 'lucide-react';
 import useSWR from 'swr';
 import { fetcher, apiFetch } from '../services/api';
 import { PlanPicker } from '../components/PlanPicker';
-import { usePlans, money, PlanKey, BillingInterval } from '../hooks/usePlans';
+import { usePlans, money } from '../hooks/usePlans';
 function CheckoutForm({ onSuccess: _onSuccess }: { onSuccess: () => void }) {
   const stripe = useStripe();
   const elements = useElements();
@@ -69,9 +70,7 @@ function CheckoutForm({ onSuccess: _onSuccess }: { onSuccess: () => void }) {
 function SubscriptionCheckout() {
   const { data, mutate } = useSWR<{ data: { status: string; trialDaysLeft: number | null; pricingVersion: string } }>('/billing/status', fetcher, { refreshInterval: value => new URLSearchParams(location.search).get('redirect_status') === 'succeeded' && value?.data.status !== 'active' ? 2000 : 0 });
   const { data: plans } = usePlans();
-  const stored = localStorage.getItem('selectedPlan');
-  const [plan, setPlan] = useState<PlanKey>(stored === 'multi' ? 'multi' : stored === 'starter' || stored === 'lite' ? 'starter' : 'pro');
-  const [interval, setInterval] = useState<BillingInterval>(localStorage.getItem('selectedInterval') === 'year' ? 'year' : 'month');
+  const { plan, interval, setPlan, setInterval } = useBillingSelection(true);
   const [promo, setPromo] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [intent, setIntent] = useState<{ clientSecret: string | null; publishableKey: string; amountDue: number } | null>(null);
   const [quote, setQuote] = useState<{ amountDue: number; renewalAmount: number; renewalDiscount: string | null; discount: string | null; promotionCodeId?: string; previewToken: string } | null>(null);
@@ -107,6 +106,7 @@ function SubscriptionCheckout() {
       {quote && <div role="status" className="rounded border p-4 space-y-2"><p className="font-semibold">Due today: {money(quote.amountDue)}</p><p>{quote.discount ?? 'No promo discount applied.'}</p><p>Expected next renewal: {money(quote.renewalAmount)}/{interval === 'year' ? 'year' : 'month'}. {quote.renewalDiscount ?? 'No discount at renewal.'}</p>{quote.amountDue === 0 && <p>Confirming activates your subscription without a card.</p>}</div>}
       {!intent && <button disabled={busy || !billing} onClick={() => void start()} className="rounded-lg bg-brand-500 text-white px-5 py-3 disabled:opacity-50">{busy ? 'Preparing checkout…' : quote ? `Confirm subscription · ${money(quote.amountDue)} due today` : 'Review total'}</button>}
       <p className="text-sm text-slate-500">Review the final discounted amount before paying. Your subscription starts only after you confirm the reviewed total, including when it is $0. Future renewals follow your plan and promo terms.</p>
+      <p className="text-sm text-slate-500">Before confirming, review the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="underline">Terms of Service</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="underline">Privacy Policy</Link>; these pages identify which version applies to your account.</p>
       {intent && <><p className="font-semibold">Due today: {money(intent.amountDue)}</p><p>Expected next renewal: {money(quote?.renewalAmount ?? (interval === 'year' ? definition.annual : definition.monthly))}/{interval === 'year' ? 'year' : 'month'}. {quote?.renewalDiscount ?? 'No discount at renewal.'}</p>{stripe && intent.clientSecret && <Elements stripe={stripe} options={{ clientSecret: intent.clientSecret }} key={intent.clientSecret}><CheckoutForm onSuccess={() => setSuccess(true)} /></Elements>}</>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
     </div>}</>}

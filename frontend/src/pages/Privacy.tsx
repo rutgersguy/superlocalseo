@@ -1,9 +1,12 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import PreviousPrivacy from './legal/PrivacyMay2026';
 
-const EFFECTIVE_DATE = 'May 7, 2026';
+const EFFECTIVE_DATE = 'December 10, 2026';
 const CONTACT_EMAIL = 'hello@superlocalseo.com';
 
 export default function Privacy() {
+  const [params] = useSearchParams();
+  if (params.get('version') === '2026-05-07') return <PreviousPrivacy />;
   return (
     <div className="min-h-screen bg-white text-slate-900">
       {/* Nav */}
@@ -22,6 +25,8 @@ export default function Privacy() {
         <h1 className="text-4xl font-bold text-slate-900 mb-2">Privacy Policy</h1>
         <p className="text-sm text-slate-500 mb-12">Effective {EFFECTIVE_DATE}</p>
 
+        <p className="mb-8 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">This version applies to new accounts created on or after December 10, 2026 and explains our current data flows. Existing accounts retain the previous policy until any required change notice takes effect. This clarification does not authorize additional uses of their data. <Link className="underline" to="/privacy?version=2026-05-07">Previous Privacy Policy</Link></p>
+
         <div className="prose prose-slate max-w-none space-y-10">
 
           <section>
@@ -39,8 +44,9 @@ export default function Privacy() {
             <p className="text-slate-600 leading-relaxed mb-4">
               When you register we collect your name, email address, and password (stored as a bcrypt
               hash — never in plain text). If you subscribe to a paid plan, billing is handled by
-              Stripe; we store only the Stripe customer ID and last-four card digits on our side.
-              Your full card number never touches our servers.
+              Stripe; we retain customer and subscription identifiers, invoice/payment status,
+              selected plans and billing history needed to operate your account. Card details are
+              entered through Stripe's payment interface.
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">Business &amp; Location Data</h3>
             <p className="text-slate-600 leading-relaxed mb-4">
@@ -50,9 +56,12 @@ export default function Privacy() {
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">Third-Party OAuth Tokens</h3>
             <p className="text-slate-600 leading-relaxed mb-4">
-              When you connect Google Business Profile or Facebook Pages, we store the OAuth access
-              token and refresh token returned by those platforms. These tokens are encrypted at rest
-              using AES-256-GCM and used solely to fetch your reviews and business data.
+              Google review connections use our review management provider, EmbedMyReviews, which
+              handles the authorized provider connection. We retain provider organization/location
+              identifiers and connection/import status. Google sign-in is separate. Where a direct
+              integration is available and authorized, locally stored OAuth tokens are encrypted at rest.
+              Direct Google profile management and direct Facebook integration are currently marked
+              Coming soon in the app.
             </p>
             <h3 className="text-base font-medium text-slate-800 mb-2">Usage &amp; Log Data</h3>
             <p className="text-slate-600 leading-relaxed">
@@ -61,6 +70,11 @@ export default function Privacy() {
             </p>
           </section>
 
+          <section>
+            <h2 className="text-xl font-semibold text-slate-900 mb-3">Private Feedback and Support</h2>
+            <p className="text-slate-600 leading-relaxed">Native private feedback is stored in SuperLocalSEO for the business receiving it, including the rating, message, optional name and contact details, and contact permission you provide. Feedback collected through EmbedMyReviews is processed by that provider. Private feedback is not automatically posted as a public review.</p>
+            <p className="text-slate-600 leading-relaxed mt-4">The dashboard support widget sends your account email and business name to Crisp when it loads, even before you start a conversation. Support messages and browser/session context are processed by Crisp when you use the widget.</p>
+          </section>
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-3">3. How We Use Your Information</h2>
             <ul className="list-disc pl-5 space-y-2 text-slate-600 leading-relaxed">
@@ -73,8 +87,9 @@ export default function Privacy() {
             </ul>
             <p className="text-slate-600 leading-relaxed mt-4">
               We do not sell your personal data or business data to third parties. We do not use your
-              data to train machine learning models for any purpose other than providing you with
-              AI-generated review responses within the platform.
+              data to train our own machine learning models. AI service requests support review
+              drafting and business visibility checks. Those providers process requests under their
+              own service terms and data policies.
             </p>
           </section>
 
@@ -105,19 +120,39 @@ export default function Privacy() {
                     <td className="py-3">Business name, address, phone, keywords</td>
                   </tr>
                   <tr className="border-b border-slate-100">
-                    <td className="py-3 pr-6 font-medium">Review management provider</td>
+                    <td className="py-3 pr-6 font-medium">EmbedMyReviews</td>
                     <td className="py-3 pr-6">Review imports, invitations, feedback &amp; widgets</td>
                     <td className="py-3">Business and location details, connected reviews, campaign contacts and feedback you submit or connect</td>
                   </tr>
                   <tr className="border-b border-slate-100">
-                    <td className="py-3 pr-6 font-medium">Google / Facebook</td>
-                    <td className="py-3 pr-6">Review &amp; profile sync</td>
-                    <td className="py-3">OAuth tokens (via your authorization)</td>
+                    <td className="py-3 pr-6 font-medium">Google</td>
+                    <td className="py-3 pr-6">Optional sign-in and business lookup</td>
+                    <td className="py-3">Sign-in authorization, business search and location details</td>
                   </tr>
                   <tr>
-                    <td className="py-3 pr-6 font-medium">Anthropic / OpenAI</td>
-                    <td className="py-3 pr-6">AI review response generation</td>
-                    <td className="py-3">Review text submitted for response drafting</td>
+                    <td className="py-3 pr-6 font-medium">Anthropic; AI providers through DataForSEO</td>
+                    <td className="py-3 pr-6">Review drafting and visibility checks for Claude, ChatGPT, Gemini and Perplexity</td>
+                    <td className="py-3">Review text, reviewer name, rating and platform, plus business context for drafts; business names, categories, locations and search prompts for visibility checks</td>
+                  </tr>
+                  <tr className="border-b border-slate-100">
+                    <td className="py-3 pr-6 font-medium">DataForSEO</td>
+                    <td className="py-3 pr-6">Search results, business data, website audits and AI visibility</td>
+                    <td className="py-3">Business identifiers, locations, keywords, website URLs and search prompts</td>
+                  </tr>
+                  <tr className="border-b border-slate-100">
+                    <td className="py-3 pr-6 font-medium">Resend</td>
+                    <td className="py-3 pr-6">Account emails and report delivery</td>
+                    <td className="py-3">Recipient email, message content, report links or PDF attachments and delivery status</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 pr-6 font-medium">Error monitoring</td>
+                    <td className="py-3 pr-6">Diagnosing application failures</td>
+                    <td className="py-3">Technical error, request and browser context when monitoring is enabled</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 pr-6 font-medium">Crisp</td>
+                    <td className="py-3 pr-6">Dashboard support chat</td>
+                    <td className="py-3">Account email, business name, support messages and browser/session context</td>
                   </tr>
                 </tbody>
               </table>
@@ -148,7 +183,9 @@ export default function Privacy() {
           <section>
             <h2 className="text-xl font-semibold text-slate-900 mb-3">7. Cookies</h2>
             <p className="text-slate-600 leading-relaxed">
-              We use a single HTTP-only, Secure session cookie to maintain your authenticated session.
+              We use an HTTP-only, Secure refresh cookie to maintain your authenticated session,
+              an access token in memory, and browser storage for preferences such as your selected
+              plan and billing interval.
               We do not use tracking cookies, advertising cookies, or third-party analytics cookies.
               The Crisp live-chat widget (if enabled) may set its own cookies governed by Crisp's
               privacy policy.

@@ -15,6 +15,7 @@ export function PlanPicker({ plan, interval, onPlan, onInterval, disabled = fals
       <ul className="space-y-2 text-sm text-slate-600">{p.features.map(f => <li key={f}>{f}</li>)}</ul>
       {links ? <Link className="inline-block rounded-lg bg-brand-500 text-white px-4 py-2" to={`/register?plan=${key}&interval=${interval}`}>Start {catalog.trialDays}-day free trial</Link> : <button type="button" disabled={disabled} onClick={() => onPlan(key)} aria-pressed={plan === key} className="rounded-lg border border-brand-500 px-4 py-2 text-brand-700 disabled:opacity-50">{plan === key ? 'Selected' : `Choose ${p.name}`}</button>}
     </article>; })}</div>
+    <p className="text-sm text-slate-600">Email review requests require a Google review connection and assisted campaign setup. Our team verifies each business destination before invitations can be sent. SMS is not included.</p>
     <p className="text-sm text-slate-500">{catalog.trialDays}-day trial with Pro features. No card required. Choose your paid plan when ready. No setup fee.</p>
   </div>;
 }
