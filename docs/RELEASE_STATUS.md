@@ -5,7 +5,7 @@
 
 ## December 10, 2026 launch pass
 
-See [current QA and remaining gates](QA-242.md) and [issue #242](https://github.com/rutgersguy/superlocalseo/issues/242). October #241 code fixes are historical completed work, with five business identity confirmations remaining. December 9 acquisition, report-email and password-recovery acceptance supersedes the older pending notes below. The December 10 pass repairs billing preference loss and public policy disclosures, and discovered/restored REST credentials after the provider rejected the old AI Hub keys. Campaign/operator and hosted Stripe acceptance remain explicit gates; do not treat the September tables below as the current defect list.
+See [current QA and remaining gates](QA-242.md) and [issue #242](https://github.com/rutgersguy/superlocalseo/issues/242). October #241 code fixes are historical completed work, with five business identity confirmations remaining. December 9 acquisition, report-email and password-recovery acceptance supersedes the older pending notes below. The December 10 pass repairs billing preference loss and public policy disclosures, and discovered/restored REST credentials after the provider rejected the old AI Hub keys. Owner onboarding/campaign acceptance remains open; #200 records portal and recovery closeout; do not treat the September tables below as the current defect list.
 
 ## Website audit update — September 15, 2026
 
