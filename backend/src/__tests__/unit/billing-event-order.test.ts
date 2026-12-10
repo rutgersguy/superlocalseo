@@ -105,3 +105,28 @@ it.each(['incomplete', 'unpaid', 'paused', 'incomplete_expired'])('does not turn
   await handleWebhookEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_qa' } } } as unknown as Stripe.Event);
   expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ subscription_status: status }));
 });
+
+
+describe('billing period recovery (#200)', () => {
+  const event = { type: 'customer.subscription.updated', data: { object: { id: 'sub_qa' } } } as unknown as Stripe.Event;
+  it.each([undefined, null, NaN, Infinity, -1, 0, 1e20, 'invalid', '1800000000'])('stores an unknown period instead of an invalid or invented date for %s', async end => {
+    mockRetrieve.mockResolvedValue({ ...subscription('past_due'), current_period_end: end, metadata: { userId: 'user_qa' } });
+    await handleWebhookEvent(event);
+    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ subscription_status: 'past_due', subscription_current_period_end: null }));
+  });
+  it('uses the shared item period when Stripe omits the older subscription-level field', async () => {
+    mockRetrieve.mockResolvedValue({ ...subscription('past_due'), metadata: { userId: 'user_qa' }, items: { data: [{ current_period_end: 1800000000 }, { current_period_end: 1800000000 }] } });
+    await handleWebhookEvent(event);
+    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ subscription_current_period_end: new Date(1800000000000) }));
+  });
+  it('does not choose an arbitrary date when item periods disagree', async () => {
+    mockRetrieve.mockResolvedValue({ ...subscription('past_due'), metadata: { userId: 'user_qa' }, items: { data: [{ current_period_end: 1800000000 }, { current_period_end: 1800100000 }] } });
+    await handleWebhookEvent(event);
+    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ subscription_current_period_end: null }));
+  });
+  it('still restores a paid plan when its renewal date is unavailable', async () => {
+    mockRetrieve.mockResolvedValue(subscription('active', { id: 'in_paid', paid: true }));
+    await handleWebhookEvent(paid());
+    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ subscription_status: 'active', payment_failed_at: null, subscription_current_period_end: null }));
+  });
+});

@@ -35,3 +35,9 @@ describe.each(['starter', 'pro', 'multi'] as const)('%s checkout', plan => {
     await expect(createSubscriptionIntent('cus_qa', 0, 'qa', undefined, plan)).rejects.toThrow('Subscription requires payment but no payment confirmation is available');
   });
 });
+
+
+it('returns an unknown period when a paid zero-dollar subscription has no usable renewal date', async () => {
+  mockCreate.mockResolvedValue({ id: 'sub_qa', status: 'active', latest_invoice: { paid: true, status: 'paid', amount_due: 0, payment_intent: null } });
+  await expect(createSubscriptionIntent('cus_qa', 0, 'qa', undefined, 'starter')).resolves.toMatchObject({ paymentRequired: false, currentPeriodEnd: null });
+});

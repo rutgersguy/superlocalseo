@@ -1677,6 +1677,8 @@ function KeywordsTab({ isAdmin, onGoToLocations }: { isAdmin: boolean; onGoToLoc
 // ─── Billing tab ─────────────────────────────────────────────────────────────
 
 interface BillingStatus {
+  canStartSubscription?: boolean;
+  billingIssue?: 'SUBSCRIPTION_MISSING' | null;
   planKey: PlanKey; interval: BillingInterval; pricingVersion: string; limits: PlanDefinition;
   discount?: string | null; lastInvoiceDiscount?: string | null;
   resourceUsage?: { keywords: Array<{locationId: string; name: string; used: number}>; seats: number };
@@ -1822,12 +1824,13 @@ function BillingTab({ onGoToLocations, isPlatformAdmin }: { onGoToLocations: () 
   const billing = data?.data;
   if (!billing) return <p role={error ? 'alert' : 'status'}>{error ? 'Billing could not be loaded. Please refresh.' : 'Loading billing…'}</p>;
   const legacy = billing.pricingVersion === 'legacy';
-  const active = billing.status === 'active';
+  const active = billing.status === 'active' && !billing.billingIssue;
   const trial = billing.status === 'trialing';
   const current = billing.currentPrice;
   return <div className="space-y-6">
+    {billing.billingIssue && <p role="alert">We could not find your previous subscription. {legacy ? <>Contact <a className="underline" href="mailto:hello@superlocalseo.com">support</a> to review your existing billing.</> : billing.canStartSubscription === false ? '' : 'Choose a plan below to restart billing. We will check for an existing subscription before creating another.'}</p>}
     <section className="rounded-xl border border-slate-200 p-5 space-y-3">
-      <h2 className="font-semibold text-lg">{trial ? 'Your Pro trial' : `${billing.limits.name} plan`} · {billing.status}</h2>
+      <h2 className="font-semibold text-lg">{trial ? 'Your Pro trial' : `${billing.limits.name} plan`} · {billing.billingIssue ? 'billing needs review' : billing.status}</h2>
       {trial ? <p>{billing.trialDaysLeft} days remaining. No card required during your trial.</p> : current && <p>{money(current.amount, current.currency)}/{current.interval === 'year' ? 'year' : 'month'} before discounts</p>}
       {legacy && <p>Your existing pricing and billing state are preserved.</p>}
       {billing.interval === 'year' && !legacy && <p>Annual billing includes two months free: twelve months for the price of ten.</p>}
@@ -1838,7 +1841,8 @@ function BillingTab({ onGoToLocations, isPlatformAdmin }: { onGoToLocations: () 
       {portalError && <p role="alert" className="text-red-700">{portalError}</p>}
     </section>
     {active && billing.canManageBilling && !legacy && <BillingChanges currentPlan={billing.planKey} currentInterval={billing.interval} capacity={billing.locationsLimit} locations={locData?.data ?? []} publishableKey={billing.publishableKey} onLocations={onGoToLocations} />}
-    {!active && !legacy && <><PlanPicker plan={plan} interval={interval} onPlan={setPlan} onInterval={setInterval} /><a href={`/billing?subscribe=1&plan=${plan}&interval=${interval}`} className="inline-block rounded-lg bg-brand-500 text-white px-4 py-3">Continue with {plan}</a></>}
+    {!active && !legacy && billing.canStartSubscription === false && <p>Ask the account owner to restart billing.</p>}
+    {!active && !legacy && billing.canStartSubscription !== false && <><PlanPicker plan={plan} interval={interval} onPlan={setPlan} onInterval={setInterval} /><a href={`/billing?subscribe=1&plan=${plan}&interval=${interval}`} className="inline-block rounded-lg bg-brand-500 text-white px-4 py-3">Continue with {plan}</a></>}
     {!legacy && <section className="rounded-xl border p-5 text-sm space-y-2"><h3 className="font-semibold">Your usage limits</h3>{billing.status === 'trialing' && <p>These are your current Pro trial limits. Starter has lower limits after you choose that paid plan.</p>}<p>Per location: {billing.limits.keywords} keywords, {billing.limits.competitors} competitors, {billing.limits.gridScans} geo-grid scans, {billing.limits.reviewRequests} email review requests and {billing.limits.aiChecks} AI checks per calendar month. Keyword and competitor counts are stored-item limits; the others reset monthly (UTC).</p><p>{billing.limits.teamSeats} team seats per account, including the owner. SMS is not enabled. Provider failures may consume scan allowance; no automatic overage charges.</p>
       {billing.resourceUsage && <div><p>{billing.resourceUsage.seats} of {billing.limits.teamSeats} team seats used, including the owner.</p>{billing.resourceUsage.keywords.map(k => <p key={k.locationId}>{k.name}: {k.used} of {billing.limits.keywords} keywords used.</p>)}</div>}
       {billing.usage?.length > 0 && <ul>{billing.usage.map(u => <li key={`${u.scope}-${u.metric}`}>{locData?.data.find(l => l.id === u.scope)?.name ?? 'Account'} · {u.metric.replace(/([A-Z])/g, ' $1').toLowerCase()}: {u.used} used this month</li>)}</ul>}

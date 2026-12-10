@@ -1,3 +1,4 @@
+import { stripeDate, subscriptionPeriodEnd } from './stripe-values';
 import { catalog, PlanKey, BillingInterval } from '../config/plans';
 import { catalogPrice, subscriptionDetails } from './stripe-catalog';
 import Stripe from 'stripe';
@@ -41,6 +42,8 @@ export async function removeLocationFromSubscription(subscriptionId: string, _ti
 export async function getOrCreateStripeCustomer(userId: string, email: string, executor: typeof db = db): Promise<string> {
   const user = await executor('users').where({ id: userId }).first();
   if (user?.stripe_customer_id) return user.stripe_customer_id as string;
+  const client = await executor('clients').where({ user_id: userId }).first();
+  if (client?.stripe_subscription_id) throw Object.assign(new Error('Your billing history needs review. Contact support to reconnect your existing billing account.'), { status: 409, code: 'BILLING_RECONCILIATION_REQUIRED' });
   const customer = await stripe.customers.create({ email, metadata: { userId } }, { idempotencyKey: `customer-${userId}` });
   await executor('users').where({ id: userId }).update({ stripe_customer_id: customer.id });
   return customer.id;
@@ -136,7 +139,7 @@ interface SubscriptionIntentResult {
   clientSecret: string | null;
   subscriptionId: string;
   paymentRequired: boolean;
-  currentPeriodEnd: number;
+  currentPeriodEnd: number | null;
   amountDue: number;
 }
 
@@ -154,7 +157,7 @@ function subscriptionIntentResult(sub: Stripe.Subscription): SubscriptionIntentR
     clientSecret: noPaymentRequired ? null : pi!.client_secret,
     subscriptionId: sub.id,
     paymentRequired: !noPaymentRequired,
-    currentPeriodEnd: sub.current_period_end,
+    currentPeriodEnd: subscriptionPeriodEnd(sub),
     amountDue: invoice?.amount_due ?? 0,
   };
 }
@@ -223,7 +226,7 @@ export async function syncPaidSubscription(subscriptionId: string, executor: typ
   await executor('clients').where({ stripe_subscription_id: sub.id }).update({
     subscription_status: 'active', product_line: plan, locations_limit: details?.capacity ?? (plan === 'lite' ? 1 : 1 + extra),
     ...(details ? { plan_key: details.plan, pricing_version: catalog.version, billing_interval: details.interval } : {}),
-    subscription_current_period_end: new Date(sub.current_period_end * 1000), payment_failed_at: null, updated_at: new Date(),
+    subscription_current_period_end: stripeDate(subscriptionPeriodEnd(sub)), payment_failed_at: null, updated_at: new Date(),
   });
   return true;
 }
@@ -262,7 +265,7 @@ export async function handleWebhookEvent(event: Stripe.Event, executor: typeof d
         .where({ user_id: userId, stripe_subscription_id: sub.id })
         .update({
           subscription_status: status,
-          subscription_current_period_end: new Date(sub.current_period_end * 1000),
+          subscription_current_period_end: stripeDate(subscriptionPeriodEnd(sub)),
           updated_at: new Date(),
         });
       await syncPaidSubscription(sub.id, executor);

@@ -107,3 +107,25 @@ test('policy updates retain the previous version for existing accounts', async (
   await expect(page.getByText(/reviewer name, rating and platform/i)).toBeVisible();
   await expect(page.getByText(/native private feedback.*stored in SuperLocalSEO/i)).toBeVisible();
 });
+
+
+test('a missing subscription on a payment-return URL offers recovery instead of waiting forever', async ({ page }) => {
+  await page.route('**/api/billing/status', route => route.fulfill({ json: { success: true, data: { status: 'active', billingIssue: 'SUBSCRIPTION_MISSING', canStartSubscription: true, pricingVersion: '2026-09' } } }));
+  await loginViaUI(page, 'pro@fixture.test', 'TestPass123!');
+  await page.goto('/billing?redirect_status=succeeded');
+  await expect(page.getByRole('alert')).toContainText('We could not find your previous subscription.');
+  await expect(page.getByRole('button', { name: 'Review total', exact: true })).toBeEnabled();
+});
+test('team admins are directed to the account owner instead of starting personal checkout', async ({ page }) => {
+  await page.route('**/api/billing/status', async route => {
+    const catalog = await (await page.request.get('/api/billing/catalog')).json();
+    await route.fulfill({ json: { success: true, data: { status: 'active', billingIssue: 'SUBSCRIPTION_MISSING', canStartSubscription: false, canManageBilling: true, pricingVersion: catalog.data.version, planKey: 'pro', limits: catalog.data.plans.pro, usage: [], interval: 'month' } } });
+  });
+  await loginViaUI(page, 'pro@fixture.test', 'TestPass123!');
+  await page.goto('/billing');
+  await expect(page.getByText('Ask the account owner to restart billing.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review total', exact: true })).toHaveCount(0);
+  await page.goto('/dashboard/settings?tab=billing');
+  await expect(page.getByText('Ask the account owner to restart billing.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Continue with/ })).toHaveCount(0);
+});
