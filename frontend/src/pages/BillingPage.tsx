@@ -68,7 +68,7 @@ function CheckoutForm({ onSuccess: _onSuccess }: { onSuccess: () => void }) {
 
 
 function SubscriptionCheckout() {
-  const { data, mutate } = useSWR<{ data: { status: string; trialDaysLeft: number | null; pricingVersion: string; billingIssue?: 'SUBSCRIPTION_MISSING' | null } }>('/billing/status', fetcher, { refreshInterval: value => new URLSearchParams(location.search).get('redirect_status') === 'succeeded' && value?.data.status !== 'active' ? 2000 : 0 });
+  const { data, mutate } = useSWR<{ data: { status: string; trialDaysLeft: number | null; pricingVersion: string; canStartSubscription?: boolean; billingIssue?: 'SUBSCRIPTION_MISSING' | null } }>('/billing/status', fetcher, { refreshInterval: value => new URLSearchParams(location.search).get('redirect_status') === 'succeeded' && value?.data.status !== 'active' ? 2000 : 0 });
   const { data: plans } = usePlans();
   const { plan, interval, setPlan, setInterval } = useBillingSelection(true);
   const [promo, setPromo] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -92,13 +92,13 @@ function SubscriptionCheckout() {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   if (success || (billing?.status === 'active' && !billing.billingIssue)) return <div className="p-10 space-y-4"><h1 className="text-2xl font-bold">Your subscription is active</h1><Link className="underline text-brand-700" to="/dashboard/settings?tab=billing">Manage billing</Link><Link className="block underline" to="/dashboard">Go to dashboard</Link></div>;
-  if (new URLSearchParams(location.search).get('redirect_status') === 'succeeded') return <div className="p-10 space-y-4"><h1 className="text-2xl font-bold">Confirming your subscription</h1><p>Your payment was submitted. We are waiting for billing confirmation before enabling your paid plan.</p><Link className="underline" to="/dashboard/settings?tab=billing">Open billing settings</Link></div>;
+  if (new URLSearchParams(location.search).get('redirect_status') === 'succeeded' && !billing?.billingIssue) return <div className="p-10 space-y-4"><h1 className="text-2xl font-bold">Confirming your subscription</h1><p>Your payment was submitted. We are waiting for billing confirmation before enabling your paid plan.</p><Link className="underline" to="/dashboard/settings?tab=billing">Open billing settings</Link></div>;
   return <main className="min-h-screen bg-slate-50 p-6 sm:p-10"><div className="mx-auto max-w-6xl space-y-6">
     <Link to="/dashboard"><img src="/sls_logo_wide_color.png" alt="SuperLocalSEO" className="h-10" /></Link>
     <h1 className="text-3xl font-bold">Choose your plan</h1>
-    {billing?.billingIssue && <p role="alert">We could not find your previous subscription. {billing.pricingVersion === 'legacy' ? <>Contact <a className="underline" href="mailto:hello@superlocalseo.com">support</a> to review your existing billing.</> : 'Review a plan to restart billing. We will check for an existing subscription before creating another.'}</p>}
+    {billing?.billingIssue && <p role="alert">We could not find your previous subscription. {billing.pricingVersion === 'legacy' ? <>Contact <a className="underline" href="mailto:hello@superlocalseo.com">support</a> to review your existing billing.</> : billing.canStartSubscription === false ? '' : 'Review a plan to restart billing. We will check for an existing subscription before creating another.'}</p>}
     {billing?.status === 'trialing' && <p>{billing.trialDaysLeft ?? 0} days left in your Pro trial. No card required during your trial; subscribing starts paid service now.</p>}
-    {billing?.pricingVersion === 'legacy' ? <p>Your existing billing is preserved. Contact support to change it.</p> : <>
+    {billing?.pricingVersion === 'legacy' ? <p>Your existing billing is preserved. Contact support to change it.</p> : billing?.canStartSubscription === false ? <p>Ask the account owner to restart billing.</p> : <>
     <PlanPicker plan={plan} interval={interval} onPlan={p => { setPlan(p); setIntent(null); setQuote(null); }} onInterval={v => { setInterval(v); setIntent(null); setQuote(null); }} disabled={busy} />
     {definition && <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
       <h2 className="font-semibold">{definition.name} · {money(interval === 'year' ? definition.annual : definition.monthly)}/{interval === 'year' ? 'year' : 'month'} before discounts</h2>

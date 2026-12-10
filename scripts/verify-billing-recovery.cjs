@@ -6,6 +6,7 @@
  * docker exec slseo-test-api node /tmp/billing-recovery.cjs setup
  * docker exec slseo-test-api node /tmp/billing-recovery.cjs run
  * docker exec slseo-test-api node /tmp/billing-recovery.cjs cleanup
+ * Optional checkout between setup/run pauses before payment for browser inspection.
  * setup/run leave a private temporary fixture for normal browser login; cleanup
  * deletes only IDs recorded by this script. A failed operation also cleans up.
  */
@@ -13,7 +14,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
 const { db } = require('/app/dist/db/connection');
-const { stripe } = require('/app/dist/services/stripe.service');
+const { stripe, getOrCreateStripeCustomer } = require('/app/dist/services/stripe.service');
 const { config } = require('/app/dist/config');
 const { catalog } = require('/app/dist/config/plans');
 const FILE = '/tmp/sls200-recovery-fixture.json';
@@ -51,6 +52,7 @@ async function setup() {
   const user = await db('users').where({ email: state.email }).first(); assert(user); state.userId = user.id; state.customerId = user.stripe_customer_id; save();
   await db('users').where({ id: user.id }).update({ email_verified: true });
   state.token = (await request('/auth/login', { email: state.email, password: state.password })).accessToken; save();
+  state.customerId = await getOrCreateStripeCustomer(state.userId, state.email); save();
   // A missing pointer in our own fixture reproduces the historical error without
   // changing any real customer's billing or granting real access.
   await db('clients').where({ user_id: state.userId }).update({ onboarding_step: 5, stripe_subscription_id: 'sub_missing_' + runId.replaceAll('-', ''), subscription_status: 'active', subscription_current_period_end: new Date('2026-09-01') });
@@ -59,18 +61,30 @@ async function setup() {
   assert.equal(status.pricingVersion, catalog.version); assert.equal((await client()).subscription_status, 'active');
   pass('confirmed Stripe 404 returns usable billing with an explicit warning; GET makes no billing changes');
 }
-async function run() {
+async function checkout() {
   assert(state?.userId && !state.subscriptionId, 'Run setup first; do not replay a completed checkout');
   const selection = { plan: 'starter', interval: 'month', extraLocations: 0 };
   const preview = await request('/billing/subscription-preview', selection);
   const user = await db('users').where({ id: state.userId }).first(); state.customerId = user.stripe_customer_id; save();
   assert.equal(preview.amountDue, catalog.plans.starter.monthly);
+  state.previewToken = preview.previewToken; save();
   const intent = await request('/billing/subscription-intent', { ...selection, previewToken: preview.previewToken });
   state.subscriptionId = intent.subscriptionId; save();
   let sub = await latest(); assert.equal(sub.livemode, false); assert.equal(intent.paymentRequired, true);
   const all = await stripe.subscriptions.list({ customer: state.customerId, status: 'all', limit: 100 });
   assert.equal(all.data.filter(s => !['canceled', 'incomplete_expired'].includes(s.status)).length, 1);
   pass('explicit checkout recovers missing pointer, checks the existing customer and creates one TEST subscription');
+  const pending = await request('/billing/status');
+  assert.equal(pending.status, 'incomplete'); assert.equal(pending.currentPeriodEnd, null); assert.equal(pending.billingIssue, null);
+  await request('/reviews', undefined, 402);
+  pass('unpaid replacement has incomplete status, no stale renewal date and no paid access before any payment');
+}
+async function run() {
+  assert(state?.userId, 'Run setup first');
+  if (!state.subscriptionId) await checkout();
+  let sub = await latest(); assert.equal(sub.status, 'incomplete');
+  const selection = { plan: 'starter', interval: 'month', extraLocations: 0 };
+  const preview = { previewToken: state.previewToken };
   const pi = sub.latest_invoice.payment_intent.id;
   await assert.rejects(stripe.paymentIntents.confirm(pi, { payment_method: 'pm_card_chargeDeclined' }), e => e.code === 'card_declined');
   sub = await latest(); state.invoiceId = sub.latest_invoice.id; save();
@@ -99,8 +113,8 @@ async function cleanup() {
   const user = await db('users').where({ email: state.email }).first();
   if (user) { state.userId = user.id; state.customerId ||= user.stripe_customer_id; }
   if (state.customerId) {
-    const customer = await stripe.customers.retrieve(state.customerId); assert.equal(customer.livemode, false);
-    if (!customer.deleted) await stripe.customers.del(state.customerId);
+    const customer = await stripe.customers.retrieve(state.customerId);
+    if (!customer.deleted) { assert.equal(customer.livemode, false); await stripe.customers.del(state.customerId); }
   }
   if (state.invoiceId) await db('billing_effects').where({ id: 'payment-failed:' + state.invoiceId }).delete();
   await db('stripe_webhook_events').where('id', 'like', 'evt_recovery_' + state.runId + '_%').delete();
@@ -109,7 +123,7 @@ async function cleanup() {
 }
 (async () => {
   guard();
-  const action = process.argv[2]; assert(['setup', 'run', 'cleanup'].includes(action), 'Choose setup, run or cleanup');
-  try { await ({ setup, run, cleanup })[action](); }
+  const action = process.argv[2]; assert(['setup', 'checkout', 'run', 'cleanup'].includes(action), 'Choose setup, checkout, run or cleanup');
+  try { await ({ setup, checkout, run, cleanup })[action](); }
   catch (e) { await cleanup(); throw e; }
 })().catch(e => { console.error('FAIL', e.message); process.exitCode = 1; }).finally(() => db.destroy());

@@ -50,6 +50,7 @@ export async function status(req: Request, res: Response, next: NextFunction): P
       limits: planFor(client),
       usage: await db('plan_usage').where({ client_id: req.clientId, period: new Date().toISOString().slice(0, 7) }).select('scope', 'metric', 'used'),
       status: client.subscription_status,
+      canStartSubscription: req.teamRole === 'owner',
       canManageBilling: req.teamRole === 'owner' || req.teamRole === 'admin',
       trialEndsAt: client.subscription_status === 'trialing' ? trialEndsAt?.toISOString() ?? null : null,
       trialDaysLeft: client.subscription_status === 'trialing' ? trialDaysLeft : null,
@@ -69,6 +70,7 @@ export async function checkout(req: Request, res: Response, next: NextFunction):
 
 export async function subscriptionPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    if (req.teamRole !== 'owner') { err(res, 'Ask the account owner to start or restart billing.', 403, 'CHECKOUT_OWNER_REQUIRED'); return; }
     const selection = checkoutSelection(req.body);
     const user = await db('users').where({ id: req.userId }).first();
     const customer = await getOrCreateStripeCustomer(user.id, user.email);
@@ -80,6 +82,7 @@ export async function subscriptionPreview(req: Request, res: Response, next: Nex
 
 export async function subscriptionIntent(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    if (req.teamRole !== 'owner') { err(res, 'Ask the account owner to start or restart billing.', 403, 'CHECKOUT_OWNER_REQUIRED'); return; }
     const plan = req.body.plan === 'lite' ? 'starter' : req.body.plan;
     const interval: BillingInterval = req.body.interval ?? 'month';
     if (!isPlanKey(plan) || !['month', 'year'].includes(interval)) { err(res, 'Choose a plan and billing interval.', 400, 'INVALID_INPUT'); return; }
@@ -113,20 +116,28 @@ export async function subscriptionIntent(req: Request, res: Response, next: Next
           return null;
         });
         if (existing && ['active', 'trialing', 'past_due', 'unpaid', 'paused'].includes(existing.status)) return { existing: true as const };
-        if (existing?.status === 'incomplete') await stripe.subscriptions.cancel(existing.id);
+        if (existing?.status === 'incomplete' && (existing.metadata?.userId !== req.userId || (typeof existing.customer === 'string' ? existing.customer : existing.customer.id) !== user.stripe_customer_id)) throw Object.assign(new Error('An existing checkout needs ownership review. Contact support; no subscription was canceled.'), { status: 409 });
       }
       const customerId = await getOrCreateStripeCustomer(req.userId!, user.email as string, trx);
       const currentQuote = await previewCheckout(customerId, checkoutSelection(req.body));
       if (currentQuote.amountDue !== reviewedAmount) throw Object.assign(new Error('The total changed. Review a new preview before confirming.'), { status: 409 });
       const subscriptions = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
       const existingLive = subscriptions.data.filter(s => !['canceled', 'incomplete_expired', 'incomplete'].includes(s.status));
-      if (!subscriptions.has_more && existingLive.length === 1 && existingLive[0].metadata.userId === req.userId) {
-        await trx('clients').where({ id: client.id }).update({ stripe_subscription_id: existingLive[0].id });
-        await syncPaidSubscription(existingLive[0].id, trx);
+      const incomplete = subscriptions.data.filter(s => s.status === 'incomplete');
+      if (subscriptions.has_more || existingLive.length > 1 || [...existingLive, ...incomplete].some(s => s.metadata?.userId !== req.userId)) throw Object.assign(new Error('An existing subscription needs reconciliation. Open billing settings or contact support; no subscription was created or canceled.'), { status: 409 });
+      for (const sub of incomplete) await stripe.subscriptions.cancel(sub.id);
+      if (existingLive.length === 1) {
+        const existing = existingLive[0];
+        await trx('clients').where({ id: client.id }).update({ stripe_subscription_id: existing.id });
+        if (!await syncPaidSubscription(existing.id, trx)) {
+          const status = existing.status === 'active' || (existing.status === 'trialing' && (client.subscription_status !== 'trialing' || !client.trial_ends_at)) ? 'incomplete' : existing.status;
+          await trx('clients').where({ id: client.id }).update({
+            subscription_status: status, subscription_current_period_end: null,
+            ...(status === 'past_due' ? { payment_failed_at: client.payment_failed_at ?? new Date() } : {}), updated_at: new Date(),
+          });
+        }
         return { existing: true as const };
       }
-      if (subscriptions.has_more || existingLive.length) throw Object.assign(new Error('An existing subscription needs reconciliation. Open billing settings or contact support; no new subscription was created.'), { status: 409 });
-      for (const sub of subscriptions.data.filter(s => s.status === 'incomplete')) await stripe.subscriptions.cancel(sub.id);
       const attempt = { id: randomUUID(), fingerprint, startedAt: Date.now(), customerId };
       await trx('clients').where({ id: client.id }).update({ pending_checkout: JSON.stringify(attempt) });
       return { clientId: client.id, attempt, existing: false as const };
@@ -141,12 +152,15 @@ export async function subscriptionIntent(req: Request, res: Response, next: Next
         const intent = await createSubscriptionIntent(prepared.attempt.customerId, extraLocations, req.userId!, promotionCodeId, plan, interval, `checkout-${prepared.attempt.id}`);
         await trx('clients').where({ id: client.id }).update({
           stripe_subscription_id: intent.subscriptionId, pending_checkout: null,
-          ...(!intent.paymentRequired ? {
+          ...(intent.paymentRequired ? {
+            subscription_status: client.subscription_status === 'trialing' ? 'trialing' : 'incomplete',
+            subscription_current_period_end: null,
+          } : {
             subscription_status: 'active', product_line: plan === 'starter' ? 'lite' : 'pro',
             plan_key: plan, pricing_version: catalog.version, billing_interval: interval,
             locations_limit: definition.includedLocations + extraLocations,
             subscription_current_period_end: stripeDate(intent.currentPeriodEnd), payment_failed_at: null,
-          } : {}), updated_at: new Date(),
+          }), updated_at: new Date(),
         });
         return { ...intent, existing: false as const };
       });

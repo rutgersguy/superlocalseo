@@ -42,6 +42,8 @@ export async function removeLocationFromSubscription(subscriptionId: string, _ti
 export async function getOrCreateStripeCustomer(userId: string, email: string, executor: typeof db = db): Promise<string> {
   const user = await executor('users').where({ id: userId }).first();
   if (user?.stripe_customer_id) return user.stripe_customer_id as string;
+  const client = await executor('clients').where({ user_id: userId }).first();
+  if (client?.stripe_subscription_id) throw Object.assign(new Error('Your billing history needs review. Contact support to reconnect your existing billing account.'), { status: 409, code: 'BILLING_RECONCILIATION_REQUIRED' });
   const customer = await stripe.customers.create({ email, metadata: { userId } }, { idempotencyKey: `customer-${userId}` });
   await executor('users').where({ id: userId }).update({ stripe_customer_id: customer.id });
   return customer.id;
