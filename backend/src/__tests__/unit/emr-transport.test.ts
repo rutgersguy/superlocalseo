@@ -8,6 +8,17 @@ describe('EMR transport retries', () => {
     await expect(sendInvite('test', 'campaign', { firstName: 'Test', email: 'test@example.invalid' })).rejects.toThrow();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
+  it('preserves the provider cooldown on a rejected invitation without replaying it',async()=>{
+    global.fetch=jest.fn().mockResolvedValue(new Response('{}',{status:429,headers:{'retry-after':'37'}}));
+    await expect(sendInvite('test','campaign',{firstName:'Test',email:'test@example.invalid'})).rejects.toMatchObject({httpStatus:429,definite:true,retryAfterSeconds:37});
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+  it('recognizes a dated provider cooldown',async()=>{
+    jest.useFakeTimers({now:new Date('2026-12-11T20:00:00Z')});
+    global.fetch=jest.fn().mockResolvedValue(new Response('{}',{status:429,headers:{'retry-after':'Fri, 11 Dec 2026 20:01:00 GMT'}}));
+    await expect(sendInvite('test','campaign',{firstName:'Test',email:'test@example.invalid'})).rejects.toMatchObject({retryAfterSeconds:60});
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
   it.each(['{"id":"provider-reference"}', '{}', 'null', 'not-json'])('records 202 acceptance even without a usable receipt: %s', async body => {
     global.fetch = jest.fn().mockResolvedValue(new Response(body, {status:202}));
     await expect(sendInvite('test','campaign',{firstName:'Test',email:'test@example.invalid'})).resolves.toEqual({httpStatus:202,providerReference:body.includes('provider-reference')?'provider-reference':null});
@@ -42,15 +53,15 @@ describe('EMR transport retries', () => {
     global.fetch = jest.fn().mockResolvedValue(new Response('{}', { status: 202 }));
     await expect(replyToReview('test', '1', 'Approved')).rejects.toThrow('Reconciliation'); expect(global.fetch).toHaveBeenCalledTimes(1);
   });
-  it('bounds excessive retry delays on reads', async () => {
+  it('returns long cooldowns instead of retrying a read before the provider permits it', async () => {
     jest.useFakeTimers();
     global.fetch = jest.fn()
       .mockResolvedValueOnce(new Response('{}', { status: 429, headers: { 'retry-after': '100000' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: [], meta: { current_page: 1, last_page: 1 } }), { status: 200 }));
-    const pending = fetchReviews('test', { locationId: '33' });
+    const pending = fetchReviews('test', { locationId: '33' }).catch(e=>e);
     await jest.advanceTimersByTimeAsync(30000);
-    await expect(pending).resolves.toMatchObject({ reviews: [], hasMore: false });
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(await pending).toBeInstanceOf(Error);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     expect((global.fetch as jest.Mock).mock.calls[0][1].signal).toBeDefined();
   });
 });

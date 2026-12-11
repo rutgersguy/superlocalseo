@@ -54,7 +54,12 @@ export async function dispatchInvitations(clientId: string, actorId: string, cam
         });
       } catch(e) {
         const confirmed=!attempted||(e instanceof EMRInviteError&&e.definite);
-        [row]=await db('campaign_invitation_attempts').where({id:row.id}).update({status:confirmed?'rejected':'uncertain',provider_status:e instanceof EMRInviteError?e.httpStatus:null,detail:confirmed?'No accepted request was confirmed. Check campaign setup, permissions, credits and contact details before a deliberate new attempt.':'The outcome is unknown. Do not resend. Ask support to inspect provider activity using the time and request reference.',updated_at:new Date()}).returning('*');
+        let detail=confirmed?'No accepted request was confirmed. Check campaign setup, permissions, credits and contact details before a deliberate new attempt.':'The outcome is unknown. Do not resend. Ask support to inspect provider activity using the time and request reference.';
+        if(e instanceof EMRInviteError&&e.httpStatus===429){
+          const wait=e.retryAfterSeconds===null?'Wait for the provider rate limit to reset':`Wait ${Math.max(1,e.retryAfterSeconds)} seconds from this attempt`;
+          detail=`The review provider is rate limiting requests (HTTP 429). No invitation was accepted. ${wait} before submitting a new invitation. Retrying this recorded request does not resend it.`;
+        }
+        [row]=await db('campaign_invitation_attempts').where({id:row.id}).update({status:confirmed?'rejected':'uncertain',provider_status:e instanceof EMRInviteError?e.httpStatus:null,detail,updated_at:new Date()}).returning('*');
       }
     }
     results.push({id:row.id,index,status:row.status,reused:prepared.reused,detail:row.detail});

@@ -3,6 +3,16 @@ import type { Knex } from 'knex';
 import { db } from '../db/connection';
 import { ProviderRoute, withProviderRoute } from './provider_routing';
 const key = (route: ProviderRoute) => ({client_id:route.clientId,provider_location_id:route.providerLocationId});
+/** A completed snapshot covers notifications queued strictly before it began. */
+export async function reviewNotificationCovered(route: ProviderRoute, queuedAt: number): Promise<boolean> {
+  if (!Number.isFinite(queuedAt) || queuedAt <= 0) return false;
+  return withProviderRoute(route, async trx => {
+    const previous = await trx('review_sync_state').where(key(route)).first();
+    return Boolean(previous?.status === 'succeeded' && previous.started_at
+      && Object.keys(route).every(k => previous.route?.[k] === route[k as keyof ProviderRoute])
+      && new Date(previous.started_at).getTime() > queuedAt);
+  });
+}
 export async function startReviewSync(route: ProviderRoute) {
   const generation=randomUUID();
   const startedAt=new Date();

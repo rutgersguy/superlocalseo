@@ -12,6 +12,8 @@ Each client/provider-location snapshot receives a database generation before fet
 
 Both registered webhook URLs retain their shared authentication guard. Review-created and review-updated events for both explicit and legacy mappings enqueue a scoped API reconciliation; webhook review content is never directly applied. This prevents delayed/partial notifications from restoring stale review or reply text. The handler acknowledges after queue persistence and returns 503 when queue persistence fails. Independent notifications are not dropped merely because an earlier job shares the same minute. Periodic imports remain the fallback. This is not a claim of vendor webhook delivery acceptance.
 
+When a queued webhook reaches the worker, it needs no additional provider read if a successful snapshot for the same current provider route began strictly after that notification was queued. This drains bursts without repeating a full paginated import for every review. A notification received during or after that snapshot, an unsuccessful/running snapshot, or a changed provider route still requires reconciliation. Manual and periodic imports always run. Covered notifications preserve the original generation and freshness timestamps; skipping a read does not claim a new import. This also applies to notifications already queued before deployment.
+
 Private feedback keeps its existing first-seen deduplication behavior; historical backfill and ordered feedback edits remain outside this release. Invalid/ambiguous mappings are not imported; operators must fix mapping conflicts. The test account's intentionally mixed labels are not changed.
 
 ## Inbox and status

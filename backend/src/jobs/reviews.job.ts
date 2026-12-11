@@ -1,4 +1,4 @@
-import { startReviewSync, currentReviewSync, completeReviewSync, failReviewSync } from '../services/review_sync_state';
+import { startReviewSync, currentReviewSync, completeReviewSync, failReviewSync, reviewNotificationCovered } from '../services/review_sync_state';
 import { providerRoutes, withProviderRoute } from '../services/provider_routing';
 import { Job } from 'bullmq';
 import { db } from '../db/connection';
@@ -54,11 +54,17 @@ export async function processReviews(_job: Job): Promise<void> {
       if (!routes.length) throw new Error('Provider mapping is required before importing reviews.');
       let routeFailed = false;
       let superseded = false;
+      let attemptedImport = false;
       let reviewCount = 0;
       const syncedOrganizations = new Set<string>();
       for (const route of routes) {
       let attempt: Awaited<ReturnType<typeof startReviewSync>> | undefined;
       try {
+      if (_job.name === 'provider-webhook-import' && await reviewNotificationCovered(route, _job.timestamp)) {
+        logger.info('Review webhook already covered by successful import', { clientId: integration.client_id, locationId: route.localLocationId, jobId: _job.id });
+        continue;
+      }
+      attemptedImport = true;
       attempt = await startReviewSync(route);
       if (route.mode === 'explicit' && gbpConnectedClientIds.has(integration.client_id)) throw new Error('Choose one Google review source for this customer before importing mapped reviews. Contact support.');
       const reviews = await fetchAllReviews(apiKey, route.providerLocationId, route.organizationId);
@@ -182,6 +188,8 @@ export async function processReviews(_job: Job): Promise<void> {
         logger.warn('Location review import failed; existing data retained', { clientId: integration.client_id, locationId: route.localLocationId });
       }
       }
+      // Covered notifications do not constitute another successful provider read.
+      if (!attemptedImport && !routeFailed) continue;
       const now = new Date();
       // Private feedback is now received via EMR webhook (POST /webhooks/emr)
 

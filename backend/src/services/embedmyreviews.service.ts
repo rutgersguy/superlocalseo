@@ -33,6 +33,13 @@ export interface EMRCampaign {
   unsubscribed: number | null;
 }
 
+function retryAfterSeconds(header: string | null): number | null {
+  const value = header?.trim();
+  if (!value) return null;
+  const seconds = /^\d+$/.test(value) ? Number(value) : (Date.parse(value) - Date.now()) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : null;
+}
+
 async function emrFetch(path: string, apiKey: string, options: RequestInit = {}, base?: string): Promise<Response> {
   const url = `${base ?? BASE_URL()}${path}`;
   const headers: Record<string, string> = {
@@ -49,8 +56,9 @@ async function emrFetch(path: string, apiKey: string, options: RequestInit = {},
     const res = await fetch(url, { ...options, signal: options.signal ?? AbortSignal.timeout(15000), headers });
 
     if (res.status === 429 && attempts + 1 < maxAttempts) {
-      const parsedDelay = Number(res.headers.get('retry-after') ?? '10');
-      const retryAfter = Number.isFinite(parsedDelay) ? Math.min(30, Math.max(1, parsedDelay)) : 10;
+      const retryAfter = Math.max(1, retryAfterSeconds(res.headers.get('retry-after')) ?? 10);
+      // Bound inline waiting without violating a longer provider cooldown.
+      if (retryAfter > 30) return res;
       logger.warn('EmbedMyReviews rate limited, backing off', { retryAfter });
       await new Promise((r) => setTimeout(r, retryAfter * 1000));
       attempts++;
@@ -461,14 +469,14 @@ export async function sendInvite(
     }),
   });
 
-  if (res.status !== 202) throw new EMRInviteError(res.status);
+  if (res.status !== 202) throw new EMRInviteError(res.status, res.status === 429 ? retryAfterSeconds(res.headers.get('retry-after')) : null);
   let payload: { id?: unknown } = {};
   try { payload = await res.json() as { id?: unknown }; } catch { /* Acceptance still observed; reference unavailable. */ }
   return { providerReference: typeof payload?.id === 'string' && payload.id.length <= 255 ? payload.id : null, httpStatus: res.status };
 }
 export class EMRInviteError extends Error {
   definite: boolean;
-  constructor(public httpStatus: number) { super(`Provider invitation request returned HTTP ${httpStatus}.`); this.definite=[400,401,402,403,404,422,429].includes(httpStatus); }
+  constructor(public httpStatus: number, public retryAfterSeconds: number | null = null) { super(`Provider invitation request returned HTTP ${httpStatus}.`); this.definite=[400,401,402,403,404,422,429].includes(httpStatus); }
 }
 
 export async function validateApiKey(apiKey: string): Promise<boolean> {

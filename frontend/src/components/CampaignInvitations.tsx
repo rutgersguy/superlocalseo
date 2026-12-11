@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useSWRConfig } from 'swr';
 import { apiFetch } from '../services/api';
 type Contact={firstName:string;lastName?:string;email:string};
-type Outcome={requestId:string;accepted:number;uncertain:number;rejected:number;duplicateBlocked:number};
+type Outcome={requestId:string;accepted:number;uncertain:number;rejected:number;duplicateBlocked:number;results?:Array<{status:string;detail?:string|null}>};
 function useInvitation(campaignId:string,onSent:()=>void) {
   const {mutate}=useSWRConfig(); const pending=useRef<{requestId:string;contacts:Contact[]}|null>(null);
   const [busy,setBusy]=useState(false); const [error,setError]=useState('');const [outcome,setOutcome]=useState<Outcome|null>(null);
@@ -18,7 +18,10 @@ function useInvitation(campaignId:string,onSent:()=>void) {
   }
   return {send,busy,error,outcome,locked:busy||!!pending.current,retry:!!pending.current};
 }
-function Result({outcome,error}:{outcome:Outcome|null;error:string}) {return <>{error&&<p role="alert" className="text-sm text-red-700">{error} Retrying recovers the same request; recorded attempts are not resent.</p>}{outcome&&<div role="status" className="text-sm text-slate-700"><p>Accepted: {outcome.accepted} · Unknown/unresolved: {outcome.uncertain} · Rejected: {outcome.rejected} · Duplicate blocked: {outcome.duplicateBlocked}</p><p>Delivery is not confirmed. See request history for details.</p></div>}</>;}
+function Result({outcome,error}:{outcome:Outcome|null;error:string}) {
+  const details=[...new Set(outcome?.results?.filter(r=>r.status!=='accepted'&&r.detail).map(r=>r.detail as string)??[])];
+  return <>{error&&<p role="alert" className="text-sm text-red-700">{error} Retrying recovers the same request; recorded attempts are not resent.</p>}{outcome&&<div role="status" className="text-sm text-slate-700"><p>Accepted: {outcome.accepted} · Unknown/unresolved: {outcome.uncertain} · Rejected: {outcome.rejected} · Duplicate blocked: {outcome.duplicateBlocked}</p>{details.map(detail=><p key={detail}>{detail}</p>)}<p>Delivery is not confirmed. See request history for details.</p></div>}</>;
+}
 export function InviteForm({campaignId,onSent}:{campaignId:string;onSent:()=>void}) {
   const [firstName,setFirst]=useState('');const [lastName,setLast]=useState('');const [email,setEmail]=useState('');const s=useInvitation(campaignId,onSent);
   return <form onSubmit={e=>{e.preventDefault();void s.send([{firstName,lastName:lastName||undefined,email}],false);}} className="space-y-3">

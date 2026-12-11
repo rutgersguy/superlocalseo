@@ -11,7 +11,7 @@ test('invitation UI recovers the same request and explains provider outcomes', a
   await page.goto('/dashboard/campaigns');
   await expect(page.getByRole('heading',{name:'Invitation request history'})).toBeVisible();
   await page.getByText('How to investigate an invitation',{exact:true}).click();
-  await expect(page.getByText(/Refreshing this history does not query delivery/)).toBeVisible();
+  await expect(page.getByText(/Refreshing this history does not (query|check) delivery/)).toBeVisible();
   await page.getByRole('heading',{name:'Invitation browser fixture'}).click();
   await expect(page.getByText('Unknown provider invitations',{exact:true})).toBeVisible();
   await page.getByLabel('First name',{exact:true}).fill('Test');
@@ -29,6 +29,23 @@ test('invitation UI recovers the same request and explains provider outcomes', a
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:'test-results/invitation-mobile.png',fullPage:true});
+});
+
+test('a rate-limited invite explains the cooldown immediately and does not resend',async({page})=>{
+  test.skip(IS_PRODUCTION_TARGET,'Simulated invitation API; never sends upstream');
+  await loginViaUI(page,'pro@fixture.test','TestPass123!');
+  let submitted=0;
+  await page.route('**/api/campaigns',r=>r.fulfill({json:{success:true,data:{campaigns:[{id:'limited',emrCampaignId:'limited',name:'Rate limited campaign',invited:0,opened:0,clicked:0,reviewed:0,privateFeedback:0,unsubscribed:0}]}}}));
+  await page.route('**/api/campaigns/limited/invite',r=>{submitted++;return r.fulfill({json:{success:true,data:{requestId:r.request().postDataJSON().requestId,accepted:0,uncertain:0,rejected:1,duplicateBlocked:0,results:[{status:'rejected',detail:'The review provider is rate limiting requests. No invitation was accepted. Wait 37 seconds from this attempt before submitting a new invitation.'}]}}});});
+  await page.goto('/dashboard/campaigns');
+  await page.getByRole('heading',{name:'Rate limited campaign',exact:true}).click();
+  await page.getByLabel('First name',{exact:true}).fill('Test');
+  await page.getByLabel('Email',{exact:true}).fill('test@example.invalid');
+  await page.getByRole('button',{name:'Send email invite',exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('Rejected: 1');
+  await expect(page.getByRole('status')).toContainText('rate limiting');
+  await expect(page.getByRole('status')).toContainText('37 seconds');
+  expect(submitted).toBe(1);
 });
 
 test('admin invitation history is reachable with recovery guidance',async({page})=>{
