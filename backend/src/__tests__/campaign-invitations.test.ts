@@ -47,9 +47,14 @@ describe('Durable campaign invitations',()=>{
     expect((await call({...body,requestId:randomUUID()})).body.data.duplicateBlocked).toBe(1);expect(sendInvite).toHaveBeenCalledTimes(1);
   });
   it('records a known rejection and allows only a deliberate new request to retry it',async()=>{
-    (sendInvite as jest.Mock).mockRejectedValueOnce(new EMRInviteError(429));
+    (sendInvite as jest.Mock).mockRejectedValueOnce(Object.assign(new EMRInviteError(429),{retryAfterSeconds:37}));
     const body={requestId:randomUUID(),firstName:'Rate limited',email:'limited@example.com'};
-    expect((await call(body)).body.data.rejected).toBe(1);
+    const rejected=(await call(body)).body.data;
+    expect(rejected.rejected).toBe(1);
+    expect(rejected.results[0].detail).toMatch(/rate limit/i);
+    expect(rejected.results[0].detail).toContain('37 seconds');
+    const history=await request(app).get('/api/campaigns/history').set('Authorization',`Bearer ${token}`);
+    expect(history.body.data.attempts.find((a:any)=>a.id===rejected.results[0].id).detail).toBe(rejected.results[0].detail);
     expect((await call(body)).body.data.rejected).toBe(1);expect(sendInvite).toHaveBeenCalledTimes(1);
     expect((await call({...body,requestId:randomUUID()})).body.data.accepted).toBe(1);expect(sendInvite).toHaveBeenCalledTimes(2);
   });

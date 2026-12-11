@@ -3,7 +3,7 @@ import app from '../app';
 import {db} from '../db/connection';
 import {encrypt} from '../utils/crypto';
 import {processReviews} from '../jobs/reviews.job';
-import {fetchAllReviews} from '../services/embedmyreviews.service';
+import {fetchAllReviews,fetchCampaigns} from '../services/embedmyreviews.service';
 import {reviewsQueue} from '../jobs/queue';
 import {handleEmrWebhook} from '../controllers/emr_webhook.controller';
 jest.mock('../services/embedmyreviews.service',()=>({...jest.requireActual('../services/embedmyreviews.service'),fetchAllReviews:jest.fn(),fetchCampaigns:jest.fn().mockResolvedValue([])}));
@@ -63,5 +63,45 @@ describe('review synchronization reliability',()=>{
     expect(res.json).toHaveBeenCalledWith({received:true});
     (reviewsQueue.add as jest.Mock).mockRejectedValueOnce(new Error('Redis unavailable'));
     await handleEmrWebhook({body:payload} as any,res);expect(res.status).toHaveBeenCalledWith(503);
+  });
+  it('skips queued webhooks covered by a newer successful import without changing freshness',async()=>{
+    const queuedAt=Date.now()-60000;
+    await run();
+    const before=await db('review_sync_state').where({client_id:clientId}).first();
+    const integration=await db('integrations').where({client_id:clientId,provider:'embedmyreviews'}).first();
+    jest.clearAllMocks();
+    for(let i=0;i<3;i++)await processReviews({name:'provider-webhook-import',timestamp:queuedAt,data:{clientId,locationId,emrOnly:true}} as any);
+    expect(fetchAllReviews).not.toHaveBeenCalled();expect(fetchCampaigns).not.toHaveBeenCalled();
+    expect((await db('review_sync_state').where({client_id:clientId}).first()).generation).toBe(before.generation);
+    expect((await db('integrations').where({id:integration.id}).first()).last_pull_at).toEqual(integration.last_pull_at);
+    expect((await db('reviews').where({client_id:clientId}).first()).body).toBe('Current');
+  });
+  it('imports a notification received during the previous snapshot',async()=>{
+    await run();
+    await db('review_sync_state').where({client_id:clientId}).update({started_at:new Date('2026-01-01T00:00:00Z'),completed_at:new Date('2026-01-01T00:00:10Z'),last_success_at:new Date('2026-01-01T00:00:10Z')});
+    jest.clearAllMocks();(fetchAllReviews as jest.Mock).mockResolvedValueOnce([review('Update received during import')]);
+    await processReviews({name:'provider-webhook-import',timestamp:Date.parse('2026-01-01T00:00:05Z'),data:{clientId,locationId,emrOnly:true}} as any);
+    expect(fetchAllReviews).toHaveBeenCalledTimes(1);
+    expect((await db('reviews').where({client_id:clientId}).first()).body).toBe('Update received during import');
+  });
+  it.each(['failed','running'])('does not coalesce notifications against a %s import',async state=>{
+    await run();await db('review_sync_state').where({client_id:clientId}).update({status:state});
+    jest.clearAllMocks();
+    await processReviews({name:'provider-webhook-import',timestamp:Date.now()-60000,data:{clientId,locationId,emrOnly:true}} as any);
+    expect(fetchAllReviews).toHaveBeenCalledTimes(1);
+    expect((await db('review_sync_state').where({client_id:clientId}).first()).status).toBe('succeeded');
+  });
+  it('rechecks a changed provider binding instead of trusting an older successful import',async()=>{
+    await run();const previous=await db('review_sync_state').where({client_id:clientId}).first();
+    await db('review_sync_state').where({client_id:clientId}).update({route:JSON.stringify({...previous.route,revision:99})});
+    jest.clearAllMocks();
+    await processReviews({name:'provider-webhook-import',timestamp:Date.now()-60000,data:{clientId,locationId,emrOnly:true}} as any);
+    expect(fetchAllReviews).toHaveBeenCalledTimes(1);
+    expect((await db('review_sync_state').where({client_id:clientId}).first()).route.revision).toBeNull();
+  });
+  it('still performs manual and periodic imports when their jobs predate the last success',async()=>{
+    await run();jest.clearAllMocks();
+    for(const name of ['manual-refresh','periodic-pull'])await processReviews({name,timestamp:Date.now()-60000,data:{clientId,emrOnly:true}} as any);
+    expect(fetchAllReviews).toHaveBeenCalledTimes(2);
   });
 });
