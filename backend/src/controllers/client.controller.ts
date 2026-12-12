@@ -134,16 +134,15 @@ export async function completeOnboarding(req: Request, res: Response, next: Next
       updated_at: new Date(),
     });
 
-    // Provision EMR sub-account with a 12-second timeout.
-    // Failure is non-fatal — user proceeds to dashboard; provisioning retried on next login.
+    // Prepare provider tenancy with a 12-second timeout. Failure is non-fatal;
+    // the customer can retry the Google review connection from Settings.
     let provisioned = false;
     try {
       const race = Promise.race([
         provisionClient(req.clientId),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 12_000)),
       ]);
-      await race;
-      provisioned = true;
+      provisioned = await race;
     } catch (e) {
       logger.warn('EMR provisioning failed or timed out during onboarding', {
         clientId: req.clientId,
@@ -162,14 +161,10 @@ export async function completeOnboarding(req: Request, res: Response, next: Next
 
 export async function retryProvision(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const client = await db('clients').where({ id: req.clientId }).first();
-    if (client?.emr_provisioning_status === 'provisioned') {
-      ok(res, { provisioned: true, message: 'Already provisioned' });
-      return;
-    }
-
-    await provisionClient(req.clientId);
-    ok(res, { provisioned: true });
+    // Saved tenancy may precede the credential write. The idempotent service
+    // restores that local row without creating a second organization.
+    const provisioned = await provisionClient(req.clientId);
+    ok(res, { provisioned });
   } catch (e) {
     next(e);
   }
