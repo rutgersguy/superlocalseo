@@ -7,6 +7,7 @@ import { fetchAllReviews, fetchCampaigns } from '../services/embedmyreviews.serv
 import { syncGBPReviews, GBPAuthError } from '../services/gbp.service';
 import { syncFacebookReviews } from '../services/facebook.service';
 import { logger } from '../utils/logger';
+import { lockGoogleReviewSource, requireEmrGoogleSource } from '../services/google_review_source';
 
 /** Marker: campaign sync deliberately skipped (not an error worth alarming about). */
 class SkipCampaigns extends Error {}
@@ -25,27 +26,6 @@ export async function processReviews(_job: Job): Promise<void> {
       'clients.emr_organization_id',
     );
 
-  /**
-   * Clients with their own live Google connection.
-   *
-   * ONE SOURCE PER PLATFORM PER CLIENT. EMR and our direct GBP connection can
-   * both supply Google reviews, and they identify them differently — EMR uses
-   * its own sequential ids ("11", "12"), Google uses long opaque reviewIds. The
-   * unique index is (client_id, platform, external_review_id), so the SAME
-   * review arriving from both sources does not collide: it is stored twice and
-   * shown twice.
-   *
-   * So where a client has a direct connection, that is the source of truth for
-   * Google and EMR's Google reviews are skipped. EMR still supplies every other
-   * platform, which is most of its value here anyway.
-   */
-  const gbpConnectedClientIds = new Set(
-    (await db('integrations')
-      .where({ provider: 'google', status: 'connected' })
-      .whereNotNull('oauth_access_token')
-      .select('client_id')).map((r) => r.client_id as string),
-  );
-
   for (const integration of integrations) {
     try {
       const apiKey = decrypt(integration.api_key_encrypted as string);
@@ -56,6 +36,7 @@ export async function processReviews(_job: Job): Promise<void> {
       let superseded = false;
       let attemptedImport = false;
       let reviewCount = 0;
+      let lastReviewSyncAt: Date | null = null;
       const syncedOrganizations = new Set<string>();
       for (const route of routes) {
       let attempt: Awaited<ReturnType<typeof startReviewSync>> | undefined;
@@ -66,24 +47,20 @@ export async function processReviews(_job: Job): Promise<void> {
       }
       attemptedImport = true;
       attempt = await startReviewSync(route);
-      if (route.mode === 'explicit' && gbpConnectedClientIds.has(integration.client_id)) throw new Error('Choose one Google review source for this customer before importing mapped reviews. Contact support.');
+      if (route.mode === 'explicit') await requireEmrGoogleSource(integration.client_id);
       const reviews = await fetchAllReviews(apiKey, route.providerLocationId, route.organizationId);
-      reviewCount += reviews.length;
-      const now = new Date();
+      let now = new Date();
 
       const committed = await withProviderRoute(route, async trx => {
       if (!await currentReviewSync(trx, route, attempt!.generation)) return false;
+      await lockGoogleReviewSource(trx, integration.client_id);
+      // Never call a skipped Google snapshot successful. Preserve legacy imports
+      // containing only other platforms, and recheck the source after the fetch.
+      if (route.mode === 'explicit' || reviews.some(review => (review.platform ?? '').toLowerCase() === 'google')) {
+        await requireEmrGoogleSource(integration.client_id, trx);
+      }
+      now = new Date();
       for (const review of reviews) {
-        // See gbpConnectedClientIds: a client with a direct Google connection
-        // takes Google reviews from there, or the same review lands twice under
-        // two different external ids.
-        if (
-          gbpConnectedClientIds.has(integration.client_id as string)
-          && (review.platform ?? '').toLowerCase() === 'google'
-        ) {
-          continue;
-        }
-
         const previous = await trx('reviews').where({ client_id: integration.client_id, platform: review.platform, external_review_id: review.id }).first();
         if (previous?.emr_provider_location_id && previous.emr_provider_location_id !== route.providerLocationId) throw new Error('Review provider location conflict; import requires reconciliation.');
         // A reply approved/reconciled while this fetch was in flight is newer than this snapshot.
@@ -134,6 +111,8 @@ export async function processReviews(_job: Job): Promise<void> {
       return true;
       });
       if (!committed) { superseded = true; continue; }
+      reviewCount += reviews.length;
+      lastReviewSyncAt = now;
       const emrOrgId = Number(route.organizationId);
       try {
         if (syncedOrganizations.has(route.organizationId)) throw new SkipCampaigns();
@@ -190,15 +169,13 @@ export async function processReviews(_job: Job): Promise<void> {
       }
       // Covered notifications do not constitute another successful provider read.
       if (!attemptedImport && !routeFailed) continue;
-      const now = new Date();
       // Private feedback is now received via EMR webhook (POST /webhooks/emr)
 
-      if (!superseded) await db('integrations').where({ id: integration.id }).update(routeFailed ? {error_message:'One or more review locations could not be imported. Existing reviews are retained.'} : { last_pull_at: now, error_message: null });
+      if (!superseded) await db('integrations').where({ id: integration.id }).update(routeFailed ? {error_message:'One or more review locations could not be imported. Existing reviews are retained.'} : { last_pull_at: lastReviewSyncAt, error_message: null });
 
-      logger.info('Reviews pulled successfully', {
-        clientId: integration.client_id,
-        reviewCount,
-      });
+      const summary = { clientId: integration.client_id, reviewCount };
+      if (routeFailed) logger.warn('Review import incomplete; existing data retained', summary);
+      else logger.info(superseded ? 'Review import superseded by a newer attempt' : 'Reviews pulled successfully', summary);
     } catch (e) {
       logger.error('Failed to pull reviews for client', {
         clientId: integration.client_id,
@@ -231,9 +208,8 @@ export async function processReviews(_job: Job): Promise<void> {
   // below is now CORRECT rather than harmful — a dead token genuinely does need
   // a reconnect, and the UI reports live status rather than a stored flag.
   //
-  // EMR remains the other source and is unaffected; the two are additive, and
-  // reviews are keyed on external_review_id so a business connected through both
-  // does not get duplicates.
+  // Google review IDs differ by provider. Source conflicts require explicit
+  // reconciliation; neither importer may replace the other's saved rows.
   const gbpSyncEnabled = process.env.GBP_SYNC_ENABLED !== 'false';
   if (!gbpSyncEnabled) {
     logger.info('GBP sync skipped — explicitly disabled via GBP_SYNC_ENABLED=false');
@@ -256,24 +232,13 @@ export async function processReviews(_job: Job): Promise<void> {
       );
     } catch (e) {
       if (e instanceof GBPAuthError) {
-        // Dead/mismatched token — retrying every 6h will never recover it. Flag the
-        // integration for reconnect (dashboard shows "Connect Google" when status is
-        // not 'connected') and clear the dead tokens so it stops being re-synced.
-        logger.error('GBP auth failed — flagging integration for reconnect', {
+        // The service conditionally records the failure against the token it
+        // actually used, including a token refreshed during this attempt.
+        logger.error('GBP authorization failed', {
           clientId: intg.client_id,
           httpStatus: e.httpStatus,
           error: e.message,
         });
-        await db('integrations')
-          .where({ client_id: intg.client_id as string, provider: 'google' })
-          .update({
-            status: 'disconnected',
-            oauth_access_token: null,
-            oauth_refresh_token: null,
-            error_message: 'Google authorization expired. Please reconnect your Google Business Profile.',
-            updated_at: new Date(),
-          })
-          .catch(() => undefined);
       } else {
         // Not an auth failure — keep the integration connected and retry next
         // cycle. This covers transient network/5xx AND the 403 you get when the
@@ -283,10 +248,6 @@ export async function processReviews(_job: Job): Promise<void> {
         // Truncated: Google returns multi-kilobyte HTML error pages, and the
         // whole thing was being written into a varchar column.
         logger.error('GBP review sync failed', { clientId: intg.client_id, error: (e as Error).message });
-        await db('integrations')
-          .where({ client_id: intg.client_id as string, provider: 'google' })
-          .update({ error_message: (e as Error).message.replace(/\s+/g, ' ').slice(0, 300) })
-          .catch(() => undefined);
       }
     }
   }

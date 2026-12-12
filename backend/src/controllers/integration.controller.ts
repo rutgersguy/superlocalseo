@@ -11,6 +11,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { checkGBPConnection } from '../services/gbp.service';
 import { connectionState, safeConnectUrl } from '../services/emr_connection_state';
 import { redis } from '../db/redis';
+import { googleReviewSourceState, importAfterGoogleSourceChange, lockGoogleReviewSource, requireEmrGoogleSource } from '../services/google_review_source';
 
 function selectedLocation(req: Request): string | undefined {
   return z.string().uuid().optional().parse(req.body?.locationId ?? req.query.locationId);
@@ -22,6 +23,12 @@ export async function getEmrGoogleConnectLink(req: Request, res: Response, next:
     if (!config.embedmyreviews.apiKey) { err(res, 'Review connection is temporarily unavailable', 503, 'NOT_CONFIGURED'); return; }
     const clientId = req.clientId;
     const route = await resolveProviderRoute(clientId, selectedLocation(req));
+    const source = await googleReviewSourceState(clientId);
+    if (source.conflict) {
+      ok(res, { phase: 'source_conflict', profileSelected: false, reviewCount: null, lastSyncAt: null, connectUrl: null,
+        canDisconnectDirectGoogle: source.canDisconnectDirectGoogle, syncError: source.message,
+        mappingMode: route?.mode, localLocationId: route?.localLocationId }); return;
+    }
     const locationId = route ? Number(route.providerLocationId) : null;
     if (!locationId) {
       const pending = await db('clients').where({ id: clientId }).first();
@@ -41,7 +48,8 @@ export async function getEmrGoogleConnectLink(req: Request, res: Response, next:
     const integration = await db('integrations').where({ client_id: clientId, provider: 'embedmyreviews' }).first();
     const row = await db('reviews').where({ client_id: clientId, source: 'emr' }).modify(q => { if (route?.mode === 'explicit') q.where({ location_id: route.localLocationId, emr_provider_location_id: route.providerLocationId }); }).whereRaw('lower(platform) = ?', ['google']).count('* as n').first();
     const mapping = route?.mode === 'explicit' ? await db('provider_location_mappings').where({ location_id: route.localLocationId }).first() : null;
-    const lastSyncAt = route?.mode === 'explicit' ? mapping?.last_review_sync_at ?? null : integration?.last_pull_at ?? null;
+    const recordedSyncAt = route?.mode === 'explicit' ? mapping?.last_review_sync_at ?? null : integration?.last_pull_at ?? null;
+    const lastSyncAt = importAfterGoogleSourceChange(recordedSyncAt, source) ? recordedSyncAt : null;
     ok(res, { ...state, mappingMode: route?.mode, localLocationId: route?.localLocationId, connected: state.profileSelected, connectedAt: state.selectedAt,
       connectUrl: state.connectUrl ? safeConnectUrl(state.connectUrl, config.embedmyreviews.baseUrl) : null,
       reviewCount: lastSyncAt || Number(row?.n) > 0 ? Number(row?.n ?? 0) : null,
@@ -57,11 +65,14 @@ export async function createEmrGoogleConnectLink(req: Request, res: Response, ne
     if (!key) { err(res, 'Review connection is temporarily unavailable', 503, 'NOT_CONFIGURED'); return; }
     // Check an existing mapping before provisioning; never silently relocate a shared account.
     let route = await resolveProviderRoute(req.clientId, selectedLocation(req));
+    await requireEmrGoogleSource(req.clientId);
     if (!route) { await ensureEmrLocation(req.clientId); route = await resolveProviderRoute(req.clientId, selectedLocation(req)); }
     const locationId = route ? Number(route.providerLocationId) : null;
     if (!locationId) { err(res, 'Unable to prepare your review connection', 503); return; }
     // Serializing link creation avoids invalidating the link returned to a concurrent caller.
     const link = await withProviderRoute(route!, async trx => {
+      await lockGoogleReviewSource(trx, req.clientId);
+      await requireEmrGoogleSource(req.clientId, trx);
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`emr-connect:${req.clientId}`]);
       const links = await listConnectLinks(key, locationId, 'google');
       const active = connectionState(links).connectUrl;
@@ -77,6 +88,7 @@ export async function createEmrGoogleConnectLink(req: Request, res: Response, ne
 export async function syncEmrGoogleReviews(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const route = await resolveProviderRoute(req.clientId, selectedLocation(req));
+    await requireEmrGoogleSource(req.clientId);
     const locationId = route ? Number(route.providerLocationId) : null;
     if (!locationId) { err(res, 'Select your business through the Google connection first', 409, 'PROFILE_REQUIRED'); return; }
     const key = config.embedmyreviews.apiKey;
@@ -414,9 +426,11 @@ export async function disconnect(req: Request, res: Response, next: NextFunction
       return;
     }
 
-    await db('integrations')
-      .where({ id: integration.id })
-      .update({ status: 'disconnected', oauth_access_token: null, oauth_refresh_token: null, updated_at: new Date() });
+    await db.transaction(async trx => {
+      if (provider === 'google') await lockGoogleReviewSource(trx, req.clientId);
+      await trx('integrations').where({ id: integration.id })
+        .update({ status: 'disconnected', oauth_access_token: null, oauth_refresh_token: null, updated_at: new Date() });
+    });
 
     noContent(res);
   } catch (e) {

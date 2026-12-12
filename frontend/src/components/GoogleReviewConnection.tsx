@@ -11,6 +11,7 @@ interface ConnectionState {
   reviewCount: number | null;
   lastSyncAt: string | null;
   syncError?: string | null;
+  canDisconnectDirectGoogle?: boolean;
 }
 const descriptions: Record<string, [string, string]> = {
   needs_setup: ['Ready to connect', 'Connect the Google account that manages your business, then select the correct business profile.'],
@@ -21,6 +22,7 @@ const descriptions: Record<string, [string, string]> = {
   expired: ['Connection link expired', 'Start again to get a new connection link.'],
   revoked: ['Connection link no longer active', 'Start again to get a usable connection link.'],
   needs_attention: ['Setup needs a check', 'Contact hello@superlocalseo.com so we can check an incomplete setup before creating another review account.'],
+  source_conflict: ['Choose one Google review connection', 'This account has direct Google access or saved direct Google reviews. Resolve that source before connecting or importing here. Your saved reviews are retained.'],
 };
 export default function GoogleReviewConnection() {
   const { data: locationData } = useSWR<{ data: Array<{ id: string; name: string }> }>('/locations', fetcher);
@@ -77,21 +79,37 @@ export default function GoogleReviewConnection() {
     } catch (e) { if (popup && !popup.closed) popup.close(); setError((e as Error).message); }
     finally { setWorking(false); }
   }
+  async function disconnectDirectGoogle() {
+    if (working || !window.confirm('Disconnect unused direct Google access for this customer? This stops direct imports for all locations and keeps saved reviews. It does not revoke authorization in your Google account.')) return;
+    setWorking(true); setError(''); setReadyUrl(null); setSyncMessage('');
+    try {
+      const response = await apiFetch('/integrations/google', { method: 'DELETE' }, true);
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(body.error?.message || 'Could not disconnect direct Google access. Please retry.');
+      }
+      autoImport.current = null;
+      await mutate();
+    } catch (e) { setError((e as Error).message); }
+    finally { setWorking(false); }
+  }
   useEffect(() => { setReadyUrl(null); setError(''); setSyncMessage(''); setWaitingSince(null); autoImport.current = null; }, [selectedId]);
   const [title, description] = descriptions[state?.phase ?? ''] ?? ['Check your connection', 'Check status or connect Google to continue.'];
-  const link = readyUrl ?? state?.connectUrl;
+  const blocked = state?.phase === 'needs_attention' || state?.phase === 'source_conflict';
+  const link = blocked ? null : readyUrl ?? state?.connectUrl;
   return <section aria-label="Google review connection" className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
     <h3 className="font-semibold text-slate-900">Google review connection</h3>
     {locations.length > 1 && <label className="block text-sm">Business location<select value={locationId} onChange={e => setLocationId(e.target.value)} disabled={working || syncing} className="block w-full rounded-lg border-slate-300"><option value="">Select a location</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
     <p className="text-sm font-medium text-slate-800" role="status">{needsSelection ? 'Select a business location' : isLoading ? 'Checking connection…' : statusError ? 'Unable to check connection status' : title}</p>
     <p className="text-sm text-slate-600">{statusError ? 'Your existing data is retained. Retry the status check or reconnect if access needs renewing.' : description}</p>
     {state?.reviewCount !== null && state?.reviewCount !== undefined && <p className="text-sm text-slate-600">{state.reviewCount} Google review{state.reviewCount === 1 ? '' : 's'} imported through this connection.</p>}
-    {state?.lastSyncAt ? <p className="text-xs text-slate-500">Last successful import: {new Date(state.lastSyncAt).toLocaleString()}</p> : <p className="text-xs text-slate-500">No successful import recorded yet. An empty business profile may have no reviews.</p>}
+    {state?.lastSyncAt ? <p className="text-xs text-slate-500">Last successful import: {new Date(state.lastSyncAt).toLocaleString()}</p> : <p className="text-xs text-slate-500">No successful import recorded for the current connection yet. An empty business profile may have no reviews.</p>}
     {state?.syncError && <p role="alert" className="text-sm text-amber-800">{state.syncError}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="flex flex-wrap items-center gap-4">
-      <button type="button" disabled={needsSelection || working || state?.phase === 'needs_attention'} onClick={() => void connect()} className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{working ? 'Preparing connection…' : state?.profileSelected ? 'Reconnect Google' : 'Connect Google'}</button>
-      {state?.profileSelected && <button type="button" disabled={needsSelection || syncing} onClick={() => void importReviews()} className="text-sm text-slate-700 underline">{syncing ? 'Requesting import…' : 'Refresh reviews'}</button>}
+      <button type="button" disabled={needsSelection || working || blocked} onClick={() => void connect()} className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{working ? 'Updating connection…' : state?.profileSelected ? 'Reconnect Google' : 'Connect Google'}</button>
+      {state?.profileSelected && !blocked && <button type="button" disabled={needsSelection || syncing || working} onClick={() => void importReviews()} className="text-sm text-slate-700 underline">{syncing ? 'Requesting import…' : 'Refresh reviews'}</button>}
+      {state?.phase === 'source_conflict' && state.canDisconnectDirectGoogle && <button type="button" disabled={working} onClick={() => void disconnectDirectGoogle()} className="text-sm text-amber-800 underline">Disconnect unused direct Google access</button>}
       <button type="button" disabled={isLoading || working} onClick={() => void mutate()} className="text-sm text-slate-700 underline">Check status</button>
     </div>
     {syncMessage && <p role="status" className="text-sm text-slate-600">{syncMessage}</p>}
