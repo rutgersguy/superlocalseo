@@ -24,9 +24,9 @@ export async function requestSetup(req: Request, res: Response, next: NextFuncti
 
 export async function setupStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const locations = await db('active_locations as locations').where({ client_id: req.clientId }).select('id', 'name', 'city');
-    const requests = await db('campaign_setup_requests').where({ client_id: req.clientId });
     const fullLocations = await db('active_locations as locations').where({ client_id: req.clientId });
+    const locations = fullLocations.map(l => ({ id: l.id, name: l.name, city: l.city }));
+    const requests = await db('campaign_setup_requests').where({ client_id: req.clientId }).whereIn('location_id', fullLocations.map(l => l.id));
     const client = await db('clients').where({ id: req.clientId }).first();
     const campaigns = await db('emr_campaigns').where({ client_id: req.clientId });
     const mappings = await db('provider_location_mappings').where({ client_id: req.clientId });
@@ -44,7 +44,7 @@ export async function setupQueue(req: Request, res: Response, next: NextFunction
       .select('r.id', 'r.location_id as locationId', 'r.created_at as requestedAt', 'c.business_name as businessName', 'l.name as locationName',
         'l.city', 'l.google_place_id as googlePlaceId', 'r.status', 'r.revision', 'r.verification', 'r.updated_at as updatedAt', 'c.emr_organization_id as organizationId', 'c.emr_location_id as providerLocationId', 'r.client_id as clientId')
       .orderBy('r.created_at', 'asc').limit(50).offset((page - 1) * 50);
-    const total = Number((await db('campaign_setup_requests').count('* as n').first())?.n ?? 0);
+    const total = Number((await db('campaign_setup_requests as r').join('active_locations as l', 'l.id', 'r.location_id').count('r.id as n').first())?.n ?? 0);
     const campaigns = rows.length ? await db('emr_campaigns').whereIn('client_id', rows.map(r => r.clientId))
       .select('client_id', 'name', 'emr_campaign_id', 'metrics_pulled_at', 'emr_organization_id') : [];
     const clientIds = rows.map(r => r.clientId);

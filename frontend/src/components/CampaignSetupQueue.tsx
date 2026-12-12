@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import useSWR from 'swr';
 import { apiFetch, fetcher } from '../services/api';
-interface SetupRow { mappingReady?: boolean; status: string; revision: number; googlePlaceId: string | null; locationCount: number; verifiedAt: string | null; events: Array<{ revision: number; status: string; note: string; actorId: string | null; createdAt: string; verification: { campaignId: string; googlePlaceId: string; templateVersion: string; verifiedAt: string } | null }>;  id: string; requestedAt: string; businessName: string; locationName: string; city: string | null; organizationId: number | null; providerLocationId: number | null; campaigns: Array<{ name: string; providerId: string; lastSyncAt: string | null }> }
+interface SetupRow { requiredTemplateVersion: string; mappingReady?: boolean; status: string; revision: number; googlePlaceId: string | null; locationCount: number; verifiedAt: string | null; events: Array<{ revision: number; status: string; note: string; actorId: string | null; createdAt: string; verification: { campaignId: string; googlePlaceId: string; templateVersion: string; verifiedAt: string } | null }>;  id: string; requestedAt: string; businessName: string; locationName: string; city: string | null; organizationId: number | null; providerLocationId: number | null; campaigns: Array<{ name: string; providerId: string; lastSyncAt: string | null }> }
 const checks = { identity: 'I matched this campaign to the business and provider location above.', equalAccess: 'All ratings offer the same public-review link and prominence.', optionalFeedback: 'Private feedback is optional and does not block public reviews.', sender: 'The email sender and reply-to details belong to this business.', optOut: 'Opt-out and duplicate handling are configured.', schedule: 'The send window and conservative follow-up schedule are configured.', noEnrollment: 'Applying this template did not enroll contacts or send messages.' };
 function VerificationForm({ row, onSaved }: { row: SetupRow; onSaved: () => Promise<unknown> }) {
   const [status, setStatus] = useState('in_progress'); const [note, setNote] = useState('');
@@ -11,7 +11,7 @@ function VerificationForm({ row, onSaved }: { row: SetupRow; onSaved: () => Prom
     e.preventDefault(); setBusy(true); setMessage('');
     try {
       const result = await apiFetch<{ success: boolean; error?: { message: string } }>(`/admin/campaign-setup/${row.id}`, { method: 'PATCH', body: JSON.stringify({ revision: row.revision, status, note,
-        ...(status === 'verified' ? { proof: { ...proof, campaignId, googlePlaceId: placeId, templateVersion: 'honest-email-v1' } } : {}) }) });
+        ...(status === 'verified' ? { proof: { ...proof, campaignId, googlePlaceId: placeId, templateVersion: row.requiredTemplateVersion } } : {}) }) });
       if (!result.success) throw new Error(result.error?.message ?? 'Could not save setup record');
       await onSaved(); setMessage('Setup record saved. No messages were sent.');
     } catch (e) { setMessage((e as Error).message); } finally { setBusy(false); }
@@ -20,7 +20,7 @@ function VerificationForm({ row, onSaved }: { row: SetupRow; onSaved: () => Prom
     <form onSubmit={save} className="mt-3 space-y-3">
       <label className="block">New setup status<select aria-label="New setup status" value={status} onChange={e => setStatus(e.target.value)} className="block w-full rounded-lg border-slate-300"><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="requested">Reopen request</option><option value="verified">Record email setup verification</option></select></label>
       {status === 'verified' && <>
-        <p>Template: honest-email-v1. Verification records your inspection at this time; it does not prove delivery or automatically detect changes made in the provider dashboard.</p>
+        <p>Template: {row.requiredTemplateVersion}. Verification records your inspection at this time; it does not prove delivery or automatically detect changes made in the provider dashboard.</p>
         {(row.locationCount !== 1 && !row.mappingReady) && <p role="alert">This branch needs a current provider mapping inspection before campaign verification. Record a blocked status and the required reconciliation.</p>}
         {!row.googlePlaceId && <p role="alert">This location needs its Google place ID saved before it can be verified.</p>}
         <label className="block">Verified campaign<select aria-label="Verified campaign" required value={campaignId} onChange={e => setCampaignId(e.target.value)} className="block w-full rounded-lg border-slate-300"><option value="">Select a synced campaign</option>{row.campaigns.map(c => <option key={c.providerId} value={c.providerId}>{c.name} — {c.providerId}</option>)}</select></label>
@@ -46,10 +46,11 @@ export default function CampaignSetupQueue() {
     {data?.data.requests.map(r => <article key={r.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
       <h3 className="font-semibold">{r.businessName} — {r.locationName}{r.city ? `, ${r.city}` : ''}</h3>
       <p className="text-sm font-medium">Status: {r.status.replace(/_/g, ' ')}{r.verifiedAt ? ` · Email setup checked ${new Date(r.verifiedAt).toLocaleString()}` : ''}</p>
+      <p className="text-sm">Required template: {r.requiredTemplateVersion}</p>
       <p className="text-sm text-slate-500">Requested {new Date(r.requestedAt).toLocaleString()} · Organization {r.organizationId ?? 'not provisioned'} · Provider location {r.providerLocationId ?? 'not provisioned'}</p>
       <p className="text-sm">{r.campaigns.length ? 'Campaigns synced for this client (verify the requested location):' : 'No campaigns synced for this client yet.'}</p>
       {r.campaigns.map(c => <p key={c.providerId} className="text-sm">{c.name} · {c.providerId} · Last sync: {c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString() : 'unknown'}</p>)}
-      <VerificationForm key={`${r.id}-${r.revision}`} row={r} onSaved={mutate} />
+      <VerificationForm key={`${r.id}-${r.revision}-${r.requiredTemplateVersion}`} row={r} onSaved={mutate} />
       <details className="text-sm"><summary className="cursor-pointer">Verification history ({r.events.length})</summary>{r.events.length ? r.events.map(e => <div key={e.revision} className="mt-2 border-t border-slate-100 pt-2"><p>Revision {e.revision} · {e.status.replace(/_/g, ' ')} · {new Date(e.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap break-words">{e.note}</p><p className="text-xs text-slate-500 break-all">{e.verification ? `Verified ${e.verification.templateVersion} · Campaign ${e.verification.campaignId} · Google place ${e.verification.googlePlaceId}` : ''}</p><p className="text-xs text-slate-500 break-all">Operator: {e.actorId ?? 'Deleted operator'}</p></div>) : <p>No operator changes recorded.</p>}</details>
     </article>)}
     <div className="flex gap-4 text-sm"><button disabled={page === 1} onClick={() => setPage(p => p - 1)} className="disabled:opacity-40">Previous</button><span>Page {page} · {data?.data.total ?? '…'} requests</span><button disabled={!data?.data.hasMore} onClick={() => setPage(p => p + 1)} className="disabled:opacity-40">Next</button></div>
