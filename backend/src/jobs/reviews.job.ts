@@ -8,6 +8,7 @@ import { syncGBPReviews, GBPAuthError } from '../services/gbp.service';
 import { syncFacebookReviews } from '../services/facebook.service';
 import { logger } from '../utils/logger';
 import { lockGoogleReviewSource, requireEmrGoogleSource } from '../services/google_review_source';
+import { reconcileEmrReviewIds } from '../services/review_identity_recovery';
 
 /** Marker: campaign sync deliberately skipped (not an error worth alarming about). */
 class SkipCampaigns extends Error {}
@@ -60,6 +61,7 @@ export async function processReviews(_job: Job): Promise<void> {
         await requireEmrGoogleSource(integration.client_id, trx);
       }
       now = new Date();
+      await reconcileEmrReviewIds(trx, route, reviews);
       for (const review of reviews) {
         const previous = await trx('reviews').where({ client_id: integration.client_id, platform: review.platform, external_review_id: review.id }).first();
         if (previous?.emr_provider_location_id && previous.emr_provider_location_id !== route.providerLocationId) throw new Error('Review provider location conflict; import requires reconciliation.');

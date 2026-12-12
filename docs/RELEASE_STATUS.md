@@ -1,5 +1,16 @@
 # Commercial release status
 
+## December 12, 2026 recovery update
+
+The supported launch path remains an assisted pilot. [Issue #242](https://github.com/rutgersguy/superlocalseo/issues/242) tracks the remaining owner-controlled Google lifecycle and broader release rehearsal; automated recovery checks do not establish unrestricted self-service readiness.
+
+- Campaign delivery #203 is closed for the supported assisted email path. Legacy Fitness and Aire Serv passed business-specific destinations for every rating, owner receipt and delivered-link unsubscribe. The native Aire Serv request also has a durable provider acceptance and independently matched mailbox receipt. Provider acceptance alone is still not labeled delivery.
+- Campaign setup recovery now requires the current template version, preserves prior verification evidence and working campaign IDs, and handles archived locations without a status error. Repeated requests reuse the same task. The [recovery acceptance matrix](campaign-setup-recovery.md) records local failure/retry/version checks and the remaining vendor-only save-failure acceptance. Automatic campaign/template application is not enabled.
+- Google source recovery exposes an explicit conflict when direct Google and the review-provider path overlap. Imports retain saved reviews instead of deleting the other source or reporting skipped reviews as a successful empty import. The [Google recovery runbook](google-connection-recovery-2026-09-09.md) describes the deliberate recovery step and verification limits. On December 12 the owner completed fresh Google consent and selected Light Hawk Studios, the existing source in the NerdBox test workspace. The provider returned eight reviews under replacement IDs, exposing duplicate local rows; the reconciliation result is recorded separately in #196/#206. Fresh-customer, revocation and multi-location acceptance remain open in #196/#208.
+- Stripe #200 is closed following hosted TEST payment, webhook and portal acceptance; the subscription-date and missing-subscription recovery fixes shipped in #245. No new live charge is required by this recovery release.
+
+Release-specific checks and post-rebuild observations are recorded on the recovery PR and #242. The dated September tables below preserve historical scope and are not the current open-defect list.
+
 **December 10 deployed update:** PR #243 (`5a9c9f5`) fixes checkout intent, versioned policies, Stripe route deduplication and CSV accuracy. Final CI: 698 tests / 76 suites; production checks pass. Six review imports are restored and 44 saved report periods reconcile. Actual TEST browser payment/hosted receipts pass; #200 records portal/recovery closeout. Unrestricted launch still requires owner onboarding and two-business campaign acceptance in #242. See [QA-242](QA-242.md) for deployment, verification and rollback evidence.
 
 
