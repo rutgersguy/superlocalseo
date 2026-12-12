@@ -20,6 +20,11 @@ export async function resolveProviderRoute(clientId: string, localLocationId?: s
     if (locations.length > 1) throw mappingError('Each branch needs an explicit provider mapping. Contact support.');
     const client = await query('clients').where({ id: clientId }).first();
     if (!client?.emr_organization_id || !client.emr_location_id) return null;
+    // Historical client-wide IDs cannot identify a replacement business after archival.
+    // A never-started account with no local locations still retains its onboarding route.
+    if (await query('locations').where({ client_id: clientId }).whereNotNull('archived_at').first('id')) {
+      throw mappingError('This review account has archived locations. A current provider mapping inspection is required before reusing it.');
+    }
     organizationId = String(client.emr_organization_id); providerLocationId = String(client.emr_location_id);
   }
   const legacyConflict = await query('clients').whereNot({ id: clientId }).where(q => q.whereRaw('emr_organization_id::text = ?', [organizationId]).orWhereRaw('emr_location_id::text = ?', [providerLocationId])).first();
@@ -32,8 +37,12 @@ export async function providerRoutes(clientId: string, locationId?: string): Pro
   if (locationId) { const route = await resolveProviderRoute(clientId, locationId); return route ? [route] : []; }
   const mappings = await db('provider_location_mappings').where({ client_id: clientId });
   if (!mappings.length) { const route = await resolveProviderRoute(clientId); return route ? [route] : []; }
+  // Archived mappings retain ownership/history, but must not block active sibling imports.
+  // Keep the explicit-mode check above so an entirely archived registry cannot use legacy IDs.
+  const activeLocations = await db('active_locations').where({ client_id: clientId }).select('id');
+  const activeIds = new Set(activeLocations.map(location => location.id));
   const routes: ProviderRoute[] = [];
-  for (const m of mappings) { const route = await resolveProviderRoute(clientId, m.location_id); if (route) routes.push(route); }
+  for (const m of mappings) { if (!activeIds.has(m.location_id)) continue; const route = await resolveProviderRoute(clientId, m.location_id); if (route) routes.push(route); }
   return routes;
 }
 /** Serializes route changes and local identity edits while committing results or performing a scoped write. */

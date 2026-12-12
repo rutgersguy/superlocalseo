@@ -133,14 +133,14 @@ export async function getClientEMRKey(clientId: string): Promise<string | null> 
  * so a client needs its own organization for campaigns to be isolated, and its own location
  * for reviews to be isolated. Idempotent.
  */
-export async function provisionClient(clientId: string): Promise<void> {
+export async function provisionClient(clientId: string): Promise<boolean> {
   const client = await db('clients').where({ id: clientId }).first();
   if (!client) throw new Error(`Client ${clientId} not found`);
 
   const operatorKey = config.embedmyreviews.apiKey;
   if (!operatorKey) {
     logger.warn('EMR not configured — skipping provisioning', { clientId });
-    return;
+    return false;
   }
 
   const now = new Date();
@@ -157,7 +157,7 @@ export async function provisionClient(clientId: string): Promise<void> {
       emr_provisioning_status: 'failed',
       updated_at: now,
     }).catch(() => undefined);
-    return;
+    return false;
   }
 
   // The integrations row carries the operator key — the only key we can use. Isolation comes
@@ -184,6 +184,7 @@ export async function provisionClient(clientId: string): Promise<void> {
   }
 
   logger.info('EMR provisioned for client', { clientId });
+  return true;
 }
 
 /**

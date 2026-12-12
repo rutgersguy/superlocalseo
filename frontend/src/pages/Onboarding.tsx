@@ -5,6 +5,15 @@ import { mutate } from 'swr';
 import { apiFetch } from '../services/api';
 import { INDUSTRY_GROUPS } from '../config/industries';
 
+// apiFetch returns JSON error envelopes; only update local progress after success.
+async function saveChange(path: string, init: RequestInit): Promise<void> {
+  const result = await apiFetch<{ success: boolean; error?: { message?: string; fields?: Record<string, string[]> } } | null>(path, init);
+  if (result?.success === false) {
+    const fields = Object.values(result.error?.fields ?? {}).flat().join(' ');
+    throw new Error(fields || result.error?.message || 'Unable to save this change. Please try again.');
+  }
+}
+
 // ─── Field Tooltip ────────────────────────────────────────────────────────────
 
 function FieldTooltip({ content }: { content: string }) {
@@ -186,10 +195,10 @@ export default function Onboarding() {
         payload.businessName = businessName;
         payload.industry = industry || undefined;
       }
-      await apiFetch('/clients', { method: 'PATCH', body: JSON.stringify(payload) });
+      await saveChange('/clients', { method: 'PATCH', body: JSON.stringify(payload) });
       setStep(nextStep);
-    } catch {
-      setError('Failed to save progress. Please try again.');
+    } catch (e) {
+      setError((e as Error).message || 'Failed to save progress. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -208,30 +217,35 @@ export default function Onboarding() {
     setProvisioning(true);
     setError('');
     try {
-      await apiFetch('/clients/complete-onboarding', { method: 'POST' });
-    } catch {
-      // Non-fatal: onboarding step was saved server-side even if provisioning timed out.
+      await saveChange('/clients/complete-onboarding', { method: 'POST' });
+      // Refresh the redirect guard before leaving the completed setup.
+      await mutate('/clients', apiFetch('/clients'));
+      navigate('/dashboard');
+    } catch (e) {
+      setError((e as Error).message || 'Failed to finish setup. Please try again.');
     } finally {
       setSaving(false);
       setProvisioning(false);
     }
-    // Populate the SWR cache with fresh data so OnboardingRedirect immediately sees
-    // onboardingStep=4 and doesn't redirect back here with stale step=0 data.
-    await mutate('/clients', apiFetch('/clients'));
-    navigate('/dashboard');
   };
 
   const handleSkip = async () => {
+    setSaving(true);
+    setError('');
     try {
       const payload: Record<string, unknown> = { onboardingStep: step };
       if (step === 1) {
         if (businessName) payload.businessName = businessName;
         if (industry) payload.industry = industry;
       }
-      await apiFetch('/clients', { method: 'PATCH', body: JSON.stringify(payload) });
-    } catch { /* non-fatal */ }
-    await mutate('/clients', apiFetch('/clients'));
-    navigate('/dashboard');
+      await saveChange('/clients', { method: 'PATCH', body: JSON.stringify(payload) });
+      await mutate('/clients', apiFetch('/clients'));
+      navigate('/dashboard');
+    } catch (e) {
+      setError((e as Error).message || 'Failed to save progress. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // ── Step 2 helpers — save to DB immediately ─────────────────────────────────
@@ -293,7 +307,7 @@ export default function Onboarding() {
   }
 
   const addLocation = async () => {
-    if (!newLocation.name || !newLocation.address) return;
+    if (!newLocation.name.trim()) return;
     setLocationSaving(true);
     setLocationError('');
     try {
@@ -318,10 +332,14 @@ export default function Onboarding() {
 
   const removeLocation = async (idx: number) => {
     const loc = locations[idx];
+    setLocationError('');
     if (loc.id) {
       try {
-        await apiFetch(`/locations/${loc.id}`, { method: 'DELETE' });
-      } catch { /* non-fatal — remove from UI anyway */ }
+        await saveChange(`/locations/${loc.id}`, { method: 'DELETE' });
+      } catch (e) {
+        setLocationError((e as Error).message || 'Failed to remove location. Please try again.');
+        return;
+      }
     }
     setLocations((prev) => prev.filter((_, i) => i !== idx));
     // Clean up keywords for this index and re-index remaining
@@ -379,10 +397,14 @@ export default function Onboarding() {
 
   const removeKeyword = async (locIdx: number, kwIdx: number) => {
     const kw = keywords[locIdx]?.[kwIdx];
+    setKwError((prev) => ({ ...prev, [locIdx]: '' }));
     if (kw?.id) {
       try {
-        await apiFetch(`/keywords/${kw.id}`, { method: 'DELETE' });
-      } catch { /* non-fatal */ }
+        await saveChange(`/keywords/${kw.id}`, { method: 'DELETE' });
+      } catch (e) {
+        setKwError((prev) => ({ ...prev, [locIdx]: (e as Error).message || 'Failed to remove keyword. Please try again.' }));
+        return;
+      }
     }
     setKeywords((prev) => ({
       ...prev,
@@ -402,6 +424,7 @@ export default function Onboarding() {
             <img src="/sls_logo_wide_color.png" alt="SuperLocalSEO" className="h-8 w-auto" />
             <button
               onClick={() => void handleSkip()}
+              disabled={saving}
               className="text-sm text-gray-400 hover:text-gray-600 hover:underline"
             >
               Finish later
@@ -465,7 +488,7 @@ export default function Onboarding() {
                 <div key={loc.id ?? idx} className="flex items-start justify-between p-4 border border-gray-200 rounded-lg">
                   <div>
                     <p className="font-medium text-gray-900 text-sm">{loc.name}</p>
-                    <p className="text-xs text-gray-500 mt-0.5">{loc.address}, {loc.city}, {loc.state} {loc.zip}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{[loc.address, loc.city, [loc.state, loc.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}</p>
                     {loc.phone && <p className="text-xs text-gray-500">{loc.phone}</p>}
                     {loc.serviceArea.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">
@@ -500,11 +523,12 @@ export default function Onboarding() {
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
                     </div>
                     <div className="col-span-2">
-                      <label className="block text-xs text-gray-500 mb-1">Address *</label>
+                      <label className="block text-xs text-gray-500 mb-1">Street address (optional for service-area businesses)</label>
                       <input type="text" value={newLocation.address}
                         onChange={(e) => setNewLocation((p) => ({ ...p, address: e.target.value }))}
                         placeholder="123 Main St"
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                      <p className="mt-1 text-xs text-slate-500">If your business has no public street address, leave this blank and add your city and service areas. Your Google listing will need identity confirmation before review links are available.</p>
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">City</label>
@@ -596,7 +620,7 @@ export default function Onboarding() {
                   <div className="flex gap-3">
                     <button
                       onClick={() => void addLocation()}
-                      disabled={locationSaving || !newLocation.name || !newLocation.address}
+                      disabled={locationSaving || !newLocation.name.trim()}
                       className="bg-brand-500 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-brand-600 disabled:opacity-50 flex items-center gap-2"
                     >
                       {locationSaving && <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}

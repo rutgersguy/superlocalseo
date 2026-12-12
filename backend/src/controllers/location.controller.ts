@@ -39,7 +39,7 @@ async function seedDefaultKeywords(
 const INCLUDED_PER_TIER: Record<number, number> = { 1: 1, 2: 3, 3: Infinity };
 
 export const locationSchema = z.object({
-  name: z.string()
+  name: z.string().trim()
     .min(1, 'Location name is required — use a descriptive label like "Main Office" or "Downtown Branch"')
     .max(255, 'Location name is too long (max 255 characters)'),
   address: z.string().optional(),
@@ -54,7 +54,7 @@ export const locationSchema = z.object({
   googlePlaceId: z.string().regex(/^[A-Za-z0-9_-]{5,255}$/, 'Enter a Google place ID, not a URL').optional().or(z.literal('')),
   brightlocalCampaignId: z.string().max(100).optional().or(z.literal('')),
   serviceArea: z.array(
-    z.string().min(1).max(100, 'City name is too long (max 100 characters)'),
+    z.string().trim().min(1).max(100, 'City name is too long (max 100 characters)'),
   ).max(20, 'You can add up to 20 service area cities per location').optional(),
 });
 

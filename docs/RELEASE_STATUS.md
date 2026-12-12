@@ -1,11 +1,37 @@
 # Commercial release status
 
+## December 12, 2026 broader acceptance pass
+
+[PR #248](https://github.com/rutgersguy/superlocalseo/pull/248) corrects failures
+reproduced during parallel fresh-customer and multi-location checks. Onboarding
+retains progress and saved items after rejected requests, supports addressless
+service-area locations, and reports actual provider setup. Provisioning retries
+restore missing local credentials without creating another provider organization.
+Archived branches cannot block active sibling imports or transfer their review
+history to a replacement business. Google connection controls wait for the owned
+location list before requesting status.
+
+The combined branch passed **829 backend tests / 86 suites** and **16 browser
+checks**, both builds, E2E typechecking, API error checks and deployment guards.
+[Broader QA evidence](QA-BROADER-LAUNCH-2026-12.md) records scope and validation;
+the PR records final CI and post-rebuild verification. Live owner-controlled
+fresh consent/revocation and two-profile acceptance remain open. The broader
+audited admin recovery workflow remains open in #207. The supported launch is
+still assisted onboarding; automatic campaign application is not enabled.
+
+Campaign setup #204 has met the supported assisted-email acceptance: the existing
+two-business evidence is supplemented by a real provider exception and correction
+through the native blocked → verified workflow in an isolated app. The dedicated
+provider fixture has no invitees or sending activity; both production pilots are
+unchanged. [Vendor recovery evidence](QA-VENDOR-EXCEPTION-2026-12.md) records the
+form-link 404 workaround, required rating recheck and remaining manual editor work.
+
 ## December 12, 2026 recovery update
 
 The supported launch path remains an assisted pilot. [Issue #242](https://github.com/rutgersguy/superlocalseo/issues/242) tracks the remaining owner-controlled Google lifecycle and broader release rehearsal; automated recovery checks do not establish unrestricted self-service readiness.
 
 - Campaign delivery #203 is closed for the supported assisted email path. Legacy Fitness and Aire Serv passed business-specific destinations for every rating, owner receipt and delivered-link unsubscribe. The native Aire Serv request also has a durable provider acceptance and independently matched mailbox receipt. Provider acceptance alone is still not labeled delivery.
-- Campaign setup recovery now requires the current template version, preserves prior verification evidence and working campaign IDs, and handles archived locations without a status error. Repeated requests reuse the same task. The [recovery acceptance matrix](campaign-setup-recovery.md) records local failure/retry/version checks and the remaining vendor-only save-failure acceptance. Automatic campaign/template application is not enabled.
+- Campaign setup recovery now requires the current template version, preserves prior verification evidence and working campaign IDs, and handles archived locations without a status error. Repeated requests reuse the same task. The [recovery acceptance matrix](campaign-setup-recovery.md) records local failure/retry/version checks; the subsequent vendor-only exception acceptance is recorded in the broader pass above. Automatic campaign/template application is not enabled.
 - Google source recovery exposes an explicit conflict when direct Google and the review-provider path overlap. Imports retain saved reviews instead of deleting the other source or reporting skipped reviews as a successful empty import. The [Google recovery runbook](google-connection-recovery-2026-09-09.md) describes the deliberate recovery step and verification limits. On December 12 the owner completed fresh Google consent and selected Light Hawk Studios, the existing source in the NerdBox test workspace. The provider returned eight reviews under replacement IDs, exposing duplicate local rows; the reconciliation result is recorded separately in #196/#206. Fresh-customer, revocation and multi-location acceptance remain open in #196/#208.
 - Stripe #200 is closed following hosted TEST payment, webhook and portal acceptance; the subscription-date and missing-subscription recovery fixes shipped in #245. No new live charge is required by this recovery release.
 
