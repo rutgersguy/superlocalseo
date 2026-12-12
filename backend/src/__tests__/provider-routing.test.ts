@@ -3,7 +3,7 @@ import app from '../app';
 import { db } from '../db/connection';
 import { encrypt } from '../utils/crypto';
 import { mappingIdentity } from '../services/provider_mapping.service';
-import { resolveProviderRoute, withProviderRoute } from '../services/provider_routing';
+import { providerRoutes, resolveProviderRoute, withProviderRoute } from '../services/provider_routing';
 import { handleEmrWebhook } from '../controllers/emr_webhook.controller';
 import { reviewsQueue } from '../jobs/queue';
 import { processReviews } from '../jobs/reviews.job';
@@ -61,6 +61,33 @@ describe('Explicit provider routing', () => {
     const mapping = await db('provider_location_mappings').where({ location_id: a2 }).first(); expect(mapping.last_review_sync_at).not.toBeNull();
     const filtered = await request(app).get(`/api/reviews?locationId=${a2}`).set('Authorization', `Bearer ${token}`);
     expect(filtered.status).toBe(200); expect(filtered.body.data.reviews).toHaveLength(1); expect(filtered.body.data.reviews[0].locationId).toBe(a2);
+  });
+  it('imports the active branch after a mapped sibling is archived, retaining its historical mapping and reviews', async () => {
+    const historical = await db('reviews').where({ client_id: a, location_id: a1 }).first();
+    await db('locations').where({ id: a1 }).update({ archived_at: new Date() });
+    try {
+      (fetchAllReviews as jest.Mock).mockImplementation(async (_key, id) => [{ id: `review-${id}`, platform: 'Google', author: 'Fixture', rating: 5, body: 'Active branch refreshed', date: new Date().toISOString(), url: null, replied: false, replyDate: null, replyText: null, hidden: false, avatarUrl: null, verified: null }]);
+      await processReviews({ data: { clientId: a, emrOnly: true } } as any);
+      const active = await db('reviews').where({ client_id: a, location_id: a2 }).first();
+      expect(active.body).toBe('Active branch refreshed');
+      expect(fetchAllReviews).toHaveBeenCalledTimes(1);
+      expect(fetchAllReviews).toHaveBeenCalledWith('fixture', '880102', '880100');
+      expect(await db('reviews').where({ id: historical.id }).first()).toEqual(historical);
+      expect(await db('provider_location_mappings').where({ location_id: a1 }).first()).toBeDefined();
+      expect((await db('integrations').where({ client_id: a, provider: 'embedmyreviews' }).first()).error_message).toBeNull();
+      await expect(resolveProviderRoute(a, a1)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await db('locations').where({ id: a1 }).update({ archived_at: null });
+    }
+  });
+  it('does not fall back to legacy IDs when every explicit mapping is archived', async () => {
+    await db('locations').whereIn('id', [a1, a2]).update({ archived_at: new Date() });
+    try {
+      await expect(providerRoutes(a)).resolves.toEqual([]);
+      expect(await db('provider_location_mappings').where({ client_id: a })).toHaveLength(2);
+    } finally {
+      await db('locations').whereIn('id', [a1, a2]).update({ archived_at: null });
+    }
   });
   it('rejects stale routing before a scoped write', async () => {
     const route = (await resolveProviderRoute(a, a2))!;
