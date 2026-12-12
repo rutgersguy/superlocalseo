@@ -12,7 +12,10 @@ import { listFreeReports, recoverFreeReport } from '../controllers/admin_reports
 import { listProviderMappings, updateProviderMapping } from '../controllers/provider_mapping.controller';
 
 import { adminHistory } from '../controllers/campaign_history.controller';
+import { listReadiness, recoverReadiness } from '../controllers/admin_readiness.controller';
 const router = Router();
+router.get('/readiness', requireAdmin, listReadiness);
+router.post('/readiness/:locationId/recover', requireAdmin, recoverReadiness);
 router.get('/campaign-invitations', requireAdmin, adminHistory);
 router.get('/provider-mappings', requireAdmin, listProviderMappings);
 router.put('/provider-mappings/:locationId', requireAdmin, updateProviderMapping);

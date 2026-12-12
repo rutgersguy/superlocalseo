@@ -4,7 +4,7 @@ Implementation for #205, with private-feedback filtering/pagination supporting #
 
 ## Customer workflow
 
-Open Dashboard → Campaigns → Review links and QR codes. Each owned location shows its readiness and a destination preview. An owner or team admin can create a link after the location has a current explicit Provider mapping. The support operator must inspect the actual Google listing as described in the provider mapping guide. A legacy provider ID or an unverified saved Google Place ID alone does not enable issuance.
+Open Dashboard → Campaigns → Review links and QR codes. Each owned location shows its readiness and a destination preview. An owner or team admin can create a link for an active owned location with a syntactically valid saved Google Place ID. A provider mapping is optional; the endpoint does not independently verify that the Google listing belongs to the business. During assisted setup, inspect the destination and confirm the intended business before sharing or printing a link. Provider mapping inspection remains a separate requirement for provider routing.
 
 The customer can preview `/review/{opaque-token}`, download an 800 px PNG QR, disable a link or create a replacement. Ordinary creation is idempotent. Replacement creates a new 256-bit token and permanently invalidates the old URL; disabling keeps it unavailable. The confirmation explains that printed codes must be replaced. Template changes do not change the URL. A changed mapping revision or local business identity makes the old URL unavailable until a replacement is issued after verification. No legacy QR or vendor form is changed or redirected in this release.
 
@@ -30,7 +30,7 @@ Migration `20260910010000_native_collection` adds the link table and additive fe
 
 ## Verification
 
-Backend integration tests exercise two-account isolation, mapping preconditions, deterministic destination, all ratings, exact/concurrent retries, contact consent, malicious fields, spam limits, authenticated QR generation, invalid/retired links, revision/identity changes, rating filters and pagination. Browser acceptance uses an isolated mapping fixture and normal customer login, downloads a PNG, exercises mobile/keyboard controls, simulates a lost response after DB commit, observes one feedback record in the inbox and revokes the link. No public Google review or real invitation is submitted.
+Backend integration tests exercise two-account isolation, direct issuance without a provider mapping, deterministic destination, all ratings, exact/concurrent retries, contact consent, malicious fields, spam limits, authenticated QR generation, invalid/retired links, revision/identity changes, rating filters and pagination. Browser acceptance uses an isolated mapping fixture and normal customer login, downloads a PNG, exercises mobile/keyboard controls, simulates a lost response after DB commit, observes one feedback record in the inbox and revokes the link. No public Google review or real invitation is submitted.
 
 Production acceptance and final test counts are recorded on the pull request. Owner-controlled real-business acceptance remains #208.
 

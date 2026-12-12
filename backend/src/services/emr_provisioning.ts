@@ -160,31 +160,21 @@ export async function provisionClient(clientId: string): Promise<boolean> {
     return false;
   }
 
-  // The integrations row carries the operator key — the only key we can use. Isolation comes
-  // from the location/organization scoping, not from the key.
-  const existing = await db('integrations')
-    .where({ client_id: clientId, provider: 'embedmyreviews' })
-    .first();
-  if (existing) {
-    await db('integrations').where({ id: existing.id }).update({
-      api_key_encrypted: encrypt(operatorKey),
-      status: 'connected',
-      error_message: null,
-      updated_at: now,
-    });
-  } else {
-    await db('integrations').insert({
-      client_id: clientId,
-      provider: 'embedmyreviews',
-      api_key_encrypted: encrypt(operatorKey),
-      status: 'connected',
-      created_at: now,
-      updated_at: now,
-    });
-  }
-
+  await restoreClientEMRCredentials(clientId);
   logger.info('EMR provisioned for client', { clientId });
   return true;
+}
+
+/** Restore the shared customer credential only; caller must validate and lock its route. */
+export async function restoreClientEMRCredentials(clientId: string, query: Knex | Knex.Transaction = db): Promise<void> {
+  const operatorKey = config.embedmyreviews.apiKey;
+  if (!operatorKey) throw Object.assign(new Error('Provider credentials are not configured.'), { status: 503 });
+  const now = new Date();
+  const existing = await query('integrations').where({ client_id: clientId, provider: 'embedmyreviews' }).first();
+  const values = { api_key_encrypted: encrypt(operatorKey), status: 'connected', error_message: null, updated_at: now };
+  if (existing) await query('integrations').where({ id: existing.id }).update(values);
+  else await query('integrations').insert({ client_id: clientId, provider: 'embedmyreviews', ...values, created_at: now });
+  await query('clients').where({ id: clientId }).update({ emr_provisioning_status: 'provisioned', updated_at: now });
 }
 
 /**
