@@ -157,8 +157,10 @@ export async function startWorkers(): Promise<void> {
   );
 
   function alertOnFail(name: string) {
-    return (job: { id?: string } | undefined, err: Error) => {
+    return (job: { id?: string; name?: string } | undefined, err: Error) => {
       logger.error(`${name} job failed`, { jobId: job?.id, error: err.message });
+      // Operator recovery is observed in readiness/queue state and must not send notifications.
+      if (job?.name === 'admin-readiness-import') return;
       void sendJobFailureAlert(name, err.message, { jobId: job?.id });
     };
   }

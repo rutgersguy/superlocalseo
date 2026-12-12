@@ -9,11 +9,16 @@ import { syncFacebookReviews } from '../services/facebook.service';
 import { logger } from '../utils/logger';
 import { lockGoogleReviewSource, requireEmrGoogleSource } from '../services/google_review_source';
 import { reconcileEmrReviewIds } from '../services/review_identity_recovery';
+import { mappingIdentity } from '../services/provider_mapping.service';
 
 /** Marker: campaign sync deliberately skipped (not an error worth alarming about). */
 class SkipCampaigns extends Error {}
 
 export async function processReviews(_job: Job): Promise<void> {
+  const adminRecovery = _job.name === 'admin-readiness-import';
+  if (adminRecovery && (!_job.data?.clientId || !_job.data?.locationId || !_job.data?.expectedProviderRoute || !_job.data?.expectedLocationIdentity || !_job.data?.emrOnly)) {
+    throw new Error('Scoped recovery route evidence is required.');
+  }
   const integrations = await db('integrations')
     .join('clients', 'clients.id', 'integrations.client_id')
     .where({ 'integrations.provider': 'embedmyreviews', 'integrations.status': 'connected' })
@@ -26,6 +31,7 @@ export async function processReviews(_job: Job): Promise<void> {
       'clients.emr_location_id',
       'clients.emr_organization_id',
     );
+  if (adminRecovery && integrations.length !== 1) throw new Error('Recovery integration is no longer available.');
 
   for (const integration of integrations) {
     try {
@@ -33,6 +39,14 @@ export async function processReviews(_job: Job): Promise<void> {
 
       const routes = await providerRoutes(integration.client_id, _job.data?.locationId);
       if (!routes.length) throw new Error('Provider mapping is required before importing reviews.');
+      if (adminRecovery) {
+        if (routes.length !== 1 || JSON.stringify(routes[0]) !== JSON.stringify(_job.data.expectedProviderRoute)) throw new Error('Recovery provider route changed; refresh readiness.');
+        await withProviderRoute(routes[0], async trx => {
+          const location = await trx('active_locations').where({ id: _job.data.locationId, client_id: integration.client_id }).first();
+          if (!location || mappingIdentity(location) !== _job.data.expectedLocationIdentity) throw new Error('Recovery location identity changed; refresh readiness.');
+          await requireEmrGoogleSource(integration.client_id, trx);
+        });
+      }
       let routeFailed = false;
       let superseded = false;
       let attemptedImport = false;
@@ -53,11 +67,15 @@ export async function processReviews(_job: Job): Promise<void> {
       let now = new Date();
 
       const committed = await withProviderRoute(route, async trx => {
+      if (adminRecovery) {
+        const location = await trx('active_locations').where({ id: _job.data.locationId, client_id: integration.client_id }).first();
+        if (!location || mappingIdentity(location) !== _job.data.expectedLocationIdentity) throw new Error('Recovery location identity changed during import.');
+      }
       if (!await currentReviewSync(trx, route, attempt!.generation)) return false;
       await lockGoogleReviewSource(trx, integration.client_id);
       // Never call a skipped Google snapshot successful. Preserve legacy imports
       // containing only other platforms, and recheck the source after the fetch.
-      if (route.mode === 'explicit' || reviews.some(review => (review.platform ?? '').toLowerCase() === 'google')) {
+      if (adminRecovery || route.mode === 'explicit' || reviews.some(review => (review.platform ?? '').toLowerCase() === 'google')) {
         await requireEmrGoogleSource(integration.client_id, trx);
       }
       now = new Date();
@@ -117,6 +135,7 @@ export async function processReviews(_job: Job): Promise<void> {
       lastReviewSyncAt = now;
       const emrOrgId = Number(route.organizationId);
       try {
+        if (_job.data?.skipCampaigns) throw new SkipCampaigns();
         if (syncedOrganizations.has(route.organizationId)) throw new SkipCampaigns();
         const campaigns = await fetchCampaigns(apiKey, emrOrgId);
         await withProviderRoute(route, async trx => {
@@ -178,6 +197,7 @@ export async function processReviews(_job: Job): Promise<void> {
       const summary = { clientId: integration.client_id, reviewCount };
       if (routeFailed) logger.warn('Review import incomplete; existing data retained', summary);
       else logger.info(superseded ? 'Review import superseded by a newer attempt' : 'Reviews pulled successfully', summary);
+      if (adminRecovery && (routeFailed || superseded)) throw new Error('Scoped recovery import did not complete.');
     } catch (e) {
       logger.error('Failed to pull reviews for client', {
         clientId: integration.client_id,
@@ -188,6 +208,7 @@ export async function processReviews(_job: Job): Promise<void> {
         .where({ id: integration.id })
         .update({ error_message: 'Review import failed. Existing reviews are retained; check the connection and location mapping.' })
         .catch(() => undefined);
+      if (adminRecovery) throw new Error('Scoped recovery import failed. Check readiness and the current mapping.');
     }
   }
 
