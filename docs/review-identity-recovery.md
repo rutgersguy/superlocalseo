@@ -48,5 +48,41 @@ repair must recheck the full provider snapshot, exact UUID pairs and timestamps,
 route, all FK dependencies and manual state, write a private full-row backup,
 and atomically discard only the eight newly inserted untouched duplicate rows
 while rebinding the original eight UUIDs. Preserve a durable audit of the removed
-rows and original IDs. Abort on any changed assumption. Verify eight rows with
+and original IDs plus the private backup hash. Abort on any changed assumption. Verify eight rows with
 provider IDs `257`–`264`, two replied, and all original UUIDs after commit.
+
+The incident-specific [repair script](../scripts/repair-nerdbox-review-ids.cjs)
+defaults to a read-only transaction. Its production preview passed on 2026-12-12:
+all eight explicit UUID pairs, exact ingestion timestamps, every saved column
+other than IDs/ingestion time, provider content and reply flags, current route,
+current FK catalog and absence of reply/duplicate audit references matched.
+No production mutation was performed during that preview.
+
+Run from the release checkout after deploying the importer fix:
+
+```sh
+docker exec -i superlocalseo-api node < scripts/repair-nerdbox-review-ids.cjs
+```
+
+Only after reviewing the preview and taking the deployment DB backup, the
+authorized operator may apply with a **fresh** absolute backup filename:
+
+```sh
+docker exec -i superlocalseo-api node - --apply /tmp/nerdbox-review-id-repair-private.json < scripts/repair-nerdbox-review-ids.cjs
+docker cp superlocalseo-api:/tmp/nerdbox-review-id-repair-private.json /root/.secrets/nerdbox-review-id-repair-private.json
+```
+
+The script takes the same route lock as imports/publications and locks all target
+rows. It repeats every guard, exclusively creates a mode-0600 full-row backup,
+fsyncs it before any SQL mutation, and records its SHA256 with IDs and route in
+eight audit entries. Review text remains only in the private backup. Any failed
+guard or mutation rolls back the whole database transaction; a second apply is
+refused. Copy the backup out of the container immediately and retain it with the
+deployment database backup. Compare its SHA256 with the printed/audited value.
+
+The isolated repair rehearsal passes ten tests covering original fields and UUIDs,
+changed-assumption refusals, a second-pair rollback, and no writes
+during planning. After live application, verify count 8, IDs `257`–`264`, replied
+count 2, original UUIDs, eight audit entries, and the owner's normal Reviews view.
+Run another normal refresh to prove the fixed importer keeps eight rows. No
+invitations, public replies, campaign changes or billing changes are involved.
