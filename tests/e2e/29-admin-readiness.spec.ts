@@ -38,7 +38,7 @@ async function isolate(page: Page, role = 'admin') {
 async function showRecovery(page: Page) {
   await page.goto('/admin?tab=readiness');
   await page.getByText('Recovery actions', { exact: true }).click();
-  await page.getByLabel('Recovery action', { exact: true }).selectOption('review_import_retry');
+  await page.getByRole('combobox', { name: 'Recovery action', exact: true }).selectOption('review_import_retry');
 }
 
 test.describe('Admin readiness browser acceptance', () => {
@@ -93,7 +93,7 @@ test.describe('Admin readiness browser acceptance', () => {
       await route.fulfill({ status: 202, json: { success: true, data: { eventId: 'event-fixture', action: 'review_import_retry', status: 'queued', queued: true } } });
     });
     await showRecovery(page);
-    await expect(page.getByRole('option', { name: 'Restore provider integration', exact: true })).toBeDisabled();
+    await expect(page.getByRole('option', { name: 'Restore provider integration', exact: true })).toHaveAttribute('disabled', '');
     await expect(page.getByRole('button', { name: 'Run recovery', exact: true })).toBeDisabled();
     await page.getByLabel('Operator note (internal)').fill('Confirmed source and mapped branch before retry.');
     await page.getByRole('button', { name: 'Run recovery', exact: true }).click();
@@ -136,7 +136,7 @@ test.describe('Admin readiness browser acceptance', () => {
       await expect(page.getByRole('alert')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Retry same recovery request', exact: true })).toBeEnabled();
       await expect(page.getByLabel('Operator note (internal)')).toBeDisabled();
-      await expect(page.getByLabel('Recovery action', { exact: true })).toBeDisabled();
+      await expect(page.getByRole('combobox', { name: 'Recovery action', exact: true })).toBeDisabled();
       snapshot = 'b'.repeat(64);
       readFails = true;
       await page.getByRole('button', { name: 'Refresh readiness', exact: true }).click();
@@ -199,7 +199,7 @@ test.describe('Admin readiness browser acceptance', () => {
     await expect(page.getByText('No customer report recorded.', { exact: true })).toBeVisible();
     await expect(page.getByText('Unknown', { exact: true })).toBeVisible();
     await page.getByText('Recovery actions', { exact: true }).click();
-    await expect(page.getByRole('option', { name: 'Retry review import', exact: true })).toBeDisabled();
+    await expect(page.getByRole('option', { name: 'Retry review import', exact: true })).toHaveAttribute('disabled', '');
     await expect(page.getByRole('button', { name: 'Run recovery', exact: true })).toBeDisabled();
   });
 

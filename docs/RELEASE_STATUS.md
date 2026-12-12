@@ -1,5 +1,38 @@
 # Commercial release status
 
+## December 12, 2026 assisted launch closeout
+
+**Supported launch: assisted, single-location onboarding and email campaigns.**
+The owner has only the Light Hawk managed Google profile. A second-profile live
+test and unrestricted self-service acceptance remain separate follow-ups, not
+prerequisites for this launch scope.
+
+Admin → Readiness now combines per-location provider routing, credential status,
+review imports, campaign verification and customer-wide report facts. Audited
+recovery restores existing integration credentials or retries one location's
+review import. It guards stale identity/source changes, ambiguous queue receipts
+and simultaneous retries. Ambiguous external creation requires an inspected
+mapping; recovery does not create provider resources or send messages.
+
+The combined release passed **850 backend tests / 87 suites** and **28 browser
+scenarios**, both builds, E2E typechecking and deployment guards. The actual API
+browser check proved that a lost recovery response reuses its recorded action.
+See [release evidence and first-customer checklist](QA-ADMIN-LAUNCH-2026-12.md)
+and the [operations runbook](admin-readiness-recovery.md). The release PR records
+final CI and post-rebuild production verification.
+
+Campaign setup/delivery #203/#204 and Stripe #200 have met the documented supported
+acceptance. Operator campaign configuration remains necessary, with provider form
+editor workarounds tracked in #249. Fresh-new-owner Google lifecycle checks (#196),
+the native QR/private-feedback real-business pilot and broader review lifecycle
+(#205/#206), and expanded release acceptance (#208) remain explicit follow-ups.
+The report audit found no additional assisted-launch blocker. The homepage now
+explains assisted setup, and the native-link runbook matches the current saved
+Place ID prerequisite.
+
+The dated sections below preserve earlier evidence and superseded open-work lists.
+Use this closeout scope and the linked current evidence for the launch decision.
+
 ## December 12, 2026 broader acceptance pass
 
 [PR #248](https://github.com/rutgersguy/superlocalseo/pull/248) corrects failures
