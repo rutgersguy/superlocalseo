@@ -1,5 +1,6 @@
 import CampaignInvitationHistory from '../components/CampaignInvitationHistory';
 import AdminFreeReports from '../components/AdminFreeReports';
+import AdminReadiness from '../components/AdminReadiness';
 import { useSearchParams } from 'react-router-dom';
 import CampaignSetupQueue from '../components/CampaignSetupQueue';
 import ProviderMappings from '../components/ProviderMappings';
@@ -112,11 +113,12 @@ function HealthDot({ ok, label, detail }: { ok: boolean; label: string; detail?:
 
 // ─── Tab bar ──────────────────────────────────────────────────────────────────
 
-type Tab = 'overview' | 'clients' | 'queues' | 'analytics' | 'citations' | 'customers' | 'promos' | 'campaign-setup' | 'free-reports' | 'provider-mappings' | 'campaign-invitations';
+type Tab = 'overview' | 'readiness' | 'clients' | 'queues' | 'analytics' | 'citations' | 'customers' | 'promos' | 'campaign-setup' | 'free-reports' | 'provider-mappings' | 'campaign-invitations';
 
 function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   const tabs: { key: Tab; label: string }[] = [
     { key: 'overview', label: 'Overview' },
+    { key: 'readiness', label: 'Readiness' },
     { key: 'clients', label: 'Clients' },
     { key: 'free-reports', label: 'Free reports' },
     { key: 'campaign-invitations', label: 'Invitation history' },
@@ -1503,7 +1505,7 @@ function PromoCodesTab() {
 export default function Admin() {
   const [params, setParams] = useSearchParams();
   const candidate = params.get('tab') ?? 'overview';
-  const tab: Tab = ['overview','clients','queues','analytics','citations','customers','promos','campaign-setup','free-reports','provider-mappings','campaign-invitations'].includes(candidate) ? candidate as Tab : 'overview';
+  const tab: Tab = ['overview','readiness','clients','queues','analytics','citations','customers','promos','campaign-setup','free-reports','provider-mappings','campaign-invitations'].includes(candidate) ? candidate as Tab : 'overview';
   const setTab = (value: Tab) => setParams({ tab: value });
 
   return (
@@ -1518,6 +1520,7 @@ export default function Admin() {
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
         <TabBar active={tab} onChange={setTab} />
+        {tab === 'readiness' && <AdminReadiness />}
         {tab === 'free-reports' && <AdminFreeReports />}
         {tab === 'campaign-setup' && <CampaignSetupQueue />}
         {tab === 'campaign-invitations' && <CampaignInvitationHistory admin />}
