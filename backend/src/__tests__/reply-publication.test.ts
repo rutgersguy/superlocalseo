@@ -2,6 +2,7 @@ import request from 'supertest';
 import app from '../app';
 import { db } from '../db/connection';
 import { readReplyState, replyToReview, EMRReplyError } from '../services/embedmyreviews.service';
+import { getClientEMRKey } from '../services/emr_provisioning';
 jest.mock('../services/embedmyreviews.service', () => ({
   ...jest.requireActual('../services/embedmyreviews.service'), readReplyState: jest.fn(), replyToReview: jest.fn(),
 }));
@@ -55,6 +56,28 @@ describe('Durable reply publication', () => {
     const r = await review('reply-concurrent');
     const results = await Promise.all([publish(r.id), publish(r.id)]);
     expect(results.map(r => r.status).sort()).toEqual([200,409]); expect(replyToReview).toHaveBeenCalledTimes(1);
+  });
+  it('refuses an identity replaced between context loading and the publication lock', async () => {
+    const r = await review('reply-before-rebind');
+    (getClientEMRKey as jest.Mock).mockImplementationOnce(async () => {
+      await db('reviews').where({ id: r.id }).update({ external_review_id: 'reply-after-rebind' });
+      return 'fixture';
+    });
+    expect((await publish(r.id)).status).toBe(409);
+    expect(readReplyState).not.toHaveBeenCalled(); expect(replyToReview).not.toHaveBeenCalled();
+    expect(await db('review_responses').where({ review_id: r.id })).toHaveLength(0);
+  });
+  it('does not apply an old provider observation after the local identity was rebound', async () => {
+    const r = await review('reply-observe-old');
+    await db('review_responses').insert({ client_id: clientId, review_id: r.id, draft_body: 'Stored history', final_body: 'Stored history', status: 'posted' });
+    (readReplyState as jest.Mock).mockImplementationOnce(async (_key, id) => {
+      await db('reviews').where({ id: r.id }).update({ external_review_id: 'reply-observe-new' });
+      return { id, organizationId: '886600', locationId: '886601', source: 'Google', reply: 'Stale provider response', replyDate: null };
+    });
+    expect((await request(app).post(`/api/reviews/${r.id}/reconcile`).set('Authorization', `Bearer ${token}`)).status).toBe(409);
+    expect(replyToReview).not.toHaveBeenCalled();
+    expect((await db('reviews').where({ id: r.id }).first()).replied).toBe(false);
+    expect((await db('review_responses').where({ review_id: r.id }).first()).status).toBe('posted');
   });
   it('freezes a timeout and reconciles without any retry of the public write', async () => {
     const r = await review('reply-timeout');
