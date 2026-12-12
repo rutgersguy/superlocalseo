@@ -74,4 +74,30 @@ test.describe('Google connection recovery UI', () => {
     expect(selected).toBe(second);
   });
 
+  test('recovers an unused direct source only after explicit confirmation and refreshes status', async ({ page }) => {
+    let conflict = true; let disconnects = 0; let imports = 0; let connections = 0;
+    await page.route('**/api/integrations/emr/google/connect-link*', async route => {
+      if (route.request().method() === 'POST') connections++;
+      await route.fulfill({ json: { success: true, data: { phase: conflict ? 'source_conflict' : 'not_started', profileSelected: false, reviewCount: null, lastSyncAt: null, connectUrl: null, canDisconnectDirectGoogle: conflict } } });
+    });
+    await page.route('**/api/integrations/emr/google/sync', async route => { imports++; await route.fulfill({ status: 202, json: { success: true } }); });
+    await page.route('**/api/integrations/google', async route => { expect(route.request().method()).toBe('DELETE'); disconnects++; conflict = false; await route.fulfill({ status: 204 }); });
+    await loginViaUI(page, 'pro@fixture.test', 'TestPass123!');
+    await page.goto('/dashboard/settings?tab=integrations');
+    const card = page.getByRole('region', { name: 'Google review connection' });
+    await expect(card.getByText('Choose one Google review connection', { exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Connect Google', exact: true })).toBeDisabled();
+    await expect(card.getByText('0 Google reviews imported through this connection.')).toHaveCount(0);
+    await page.screenshot({ path: 'test-results/google-source-conflict.png', fullPage: true });
+    page.once('dialog', dialog => dialog.dismiss());
+    await card.getByRole('button', { name: 'Disconnect unused direct Google access', exact: true }).click();
+    expect(disconnects).toBe(0);
+    page.once('dialog', dialog => dialog.accept());
+    await card.getByRole('button', { name: 'Disconnect unused direct Google access', exact: true }).click();
+    await expect(card.getByText('Not connected yet', { exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Connect Google', exact: true })).toBeEnabled();
+    expect(disconnects).toBe(1); expect(imports).toBe(0); expect(connections).toBe(0);
+    await page.screenshot({ path: 'test-results/google-source-recovered.png', fullPage: true });
+  });
+
 });

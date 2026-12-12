@@ -21,7 +21,7 @@ Unmapped accounts with zero or one local location retain a checked legacy organi
 
 The Google identity inspection remains manual; later changes made inside EMR are not automatically detected by the local identity snapshot. The local name/address/Place-ID snapshot and mapping revision do detect local changes. A failed branch import retains existing reviews and records a branch error; scheduled retry can recover it. A failure may stop remaining branches for that customer in that run.
 
-Accounts with both an active direct Google integration and explicit EMR mappings require source reconciliation before EMR import. Do not silently switch sources or claim a healthy zero-review result. No bulk deletion, provider relinking, historical branch guesswork, campaign delivery or real public reply is implicit in rollout.
+Accounts with an active direct Google integration or retained direct Google reviews require source reconciliation before importing EMR Google reviews. This applies to both legacy and explicit routes; legacy snapshots containing only other platforms still import normally. Unused direct access can be disconnected explicitly in the Google review connection panel. Existing direct reviews require operator reconciliation, and neither importer silently deletes the other's Google rows. A fresh scoped import is required after disconnect; historical timestamps remain stored. No bulk deletion, provider relinking, historical branch guesswork, campaign delivery or real public reply is implicit in rollout.
 
 The transition retains a legacy compatibility path. Removing it requires verified production mappings and a real owner-controlled rehearsal. Native review collection, delivery acceptance, recovery coverage and Stripe work remain separate open scope.
 

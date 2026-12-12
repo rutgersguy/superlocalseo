@@ -16,10 +16,10 @@ export function verificationBinding(location: any, client: any, campaign: any): 
 export function setupView(row: any, location: any, client: any, campaigns: any[], locationCount: number) {
   const v = row.verification;
   const campaign = campaigns.find(c => c.emr_campaign_id === v?.campaignId && (!client?.mappingRevision || c.emr_organization_id === String(client.emr_organization_id)));
-  const valid = row.status === 'verified' && v && campaign && client && (locationCount === 1 || client.mappingRevision) &&
+  const valid = row.status === 'verified' && v?.templateVersion === CAMPAIGN_TEMPLATE_VERSION && location && campaign && client && (locationCount === 1 || client.mappingRevision) &&
     v.binding === verificationBinding(location, client, campaign);
   return { id: row.id, locationId: row.location_id, requestedAt: row.created_at, updatedAt: row.updated_at,
     revision: row.revision, status: row.status === 'verified' && !valid ? 'needs_reverification' : row.status,
     verifiedAt: valid ? v.verifiedAt : null, campaignName: valid ? campaign.name : null,
-    templateVersion: valid ? v.templateVersion : null };
+    templateVersion: valid ? v.templateVersion : null, requiredTemplateVersion: CAMPAIGN_TEMPLATE_VERSION };
 }

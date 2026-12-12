@@ -1,6 +1,7 @@
 import { db } from '../db/connection';
 import { config } from '../config';
 import { logger } from '../utils/logger';
+import { googleSourceConflict, lockGoogleReviewSource } from './google_review_source';
 
 const GBP_ACCOUNTS_BASE = 'https://mybusinessaccountmanagement.googleapis.com/v1';
 const GBP_INFO_BASE = 'https://mybusinessbusinessinformation.googleapis.com/v1';
@@ -228,7 +229,7 @@ export async function syncGBPReviews(
   expiresAt: Date | null,
 ): Promise<void> {
   let token = accessToken;
-
+  try {
   // Refresh if expired or within 60 seconds of expiry
   const needsRefresh = expiresAt !== null && expiresAt.getTime() - Date.now() < 60_000;
   if (needsRefresh && refreshToken) {
@@ -236,12 +237,13 @@ export async function syncGBPReviews(
     const refreshed = await refreshAccessToken(refreshToken);
     token = refreshed.accessToken;
 
-    await db('integrations')
-      .where({ client_id: clientId, provider: 'google' })
+    const saved = await db('integrations')
+      .where({ client_id: clientId, provider: 'google', status: 'connected', oauth_access_token: accessToken })
       .update({
         oauth_access_token: token,
         oauth_expires_at: refreshed.expiresAt,
       });
+    if (!saved) return; // Disconnect/reconnect superseded this refresh while Google was responding.
 
     logger.info('GBP token refreshed', { clientId });
   }
@@ -252,19 +254,28 @@ export async function syncGBPReviews(
     return;
   }
 
-  const now = new Date();
-  let totalReviews = 0;
-
+  const snapshot: GBPReview[] = [];
   for (const account of accounts) {
     const locations = await getLocations(account.name, token);
 
     for (const location of locations) {
       const reviews = await getReviews(account.name, location.name, token);
+      snapshot.push(...reviews);
+    }
+  }
 
-      for (const review of reviews) {
+  const committed = await db.transaction(async trx => {
+    await lockGoogleReviewSource(trx, clientId);
+    const current = await trx('integrations').where({ client_id: clientId, provider: 'google', status: 'connected', oauth_access_token: token }).forUpdate().first();
+    if (!current) return false;
+    const retainedEmr = await trx('reviews').where({ client_id: clientId, source: 'emr' }).whereRaw('lower(platform) = ?', ['google']).first('id');
+    const mapped = await trx('provider_location_mappings').where({ client_id: clientId }).first('location_id');
+    if (retainedEmr || mapped) throw googleSourceConflict('Google review source reconciliation is required before direct import. Existing reviews are retained.');
+    const now = new Date();
+    for (const review of snapshot) {
         const rating = STAR_RATING_MAP[review.starRating] ?? 0;
 
-        await db('reviews')
+        await trx('reviews')
           .insert({
             client_id: clientId,
             location_id: null,
@@ -304,39 +315,21 @@ export async function syncGBPReviews(
             ingested_at: now,
           });
 
-        totalReviews++;
-      }
     }
+    return true;
+  });
+  if (committed) logger.info('GBP reviews synced', { clientId, totalReviews: snapshot.length });
+  else logger.info('GBP import superseded by a connection change', { clientId });
+  } catch (error) {
+    // A different worker or status check may already have replaced this token.
+    // Only the authorization actually used by this attempt may be invalidated.
+    await db('integrations').where({ client_id: clientId, provider: 'google', status: 'connected', oauth_access_token: token })
+      .update(error instanceof GBPAuthError ? {
+        status: 'disconnected', oauth_access_token: null, oauth_refresh_token: null,
+        error_message: 'Google authorization expired. Please reconnect your Google Business Profile.', updated_at: new Date(),
+      } : { error_message: (error as Error).message.replace(/\s+/g, ' ').slice(0, 300) }).catch(() => undefined);
+    throw error;
   }
-
-  // Retire EMR's copies of this client's Google reviews, now that we hold the
-  // authoritative ones.
-  //
-  // The reviews job stops EMR ingesting Google for a client with a direct
-  // connection, but that only prevents NEW rows. Anything EMR wrote BEFORE the
-  // connection stays, and the same review cannot be recognised across the two:
-  // EMR identifies them with its own sequential ids ("11", "12") and Google with
-  // long opaque reviewIds, so the unique index cannot collapse them. Left alone,
-  // a client who connects Google after using EMR sees each of their older
-  // reviews twice.
-  //
-  // Guarded on totalReviews > 0 deliberately. Deleting on an empty sync would
-  // throw away real reviews whenever Google returned nothing — an outage, a
-  // revoked scope, a location with no listing attached — and we would be
-  // destroying the only copy we had.
-  if (totalReviews > 0) {
-    const removed = await db('reviews')
-      .where({ client_id: clientId, source: 'emr' })
-      .whereRaw('lower(platform) = ?', ['google'])
-      .del();
-    if (removed > 0) {
-      logger.info('Removed EMR Google reviews superseded by the direct connection', {
-        clientId, removed,
-      });
-    }
-  }
-
-  logger.info('GBP reviews synced', { clientId, totalReviews });
 }
 
 export interface GBPConnectionCheck {
@@ -362,13 +355,14 @@ export interface GBPConnectionCheck {
  */
 export async function checkGBPConnection(clientId: string): Promise<GBPConnectionCheck> {
   const row = await db('integrations').where({ client_id: clientId, provider: 'google' }).first();
-  if (!row?.oauth_access_token) {
+  if (row?.status !== 'connected' || !row.oauth_access_token) {
     return { reachable: false, accounts: 0, locations: [], error: 'Not connected' };
   }
 
   let token = row.oauth_access_token as string;
   const expiresAt = row.oauth_expires_at ? new Date(row.oauth_expires_at as string) : null;
   const refreshToken = (row.oauth_refresh_token as string | null) ?? null;
+  const changed = { reachable: false, accounts: 0, locations: [], error: 'Connection changed while checking. Check status again.' };
 
   try {
     if (expiresAt && expiresAt.getTime() - Date.now() < 60_000) {
@@ -379,11 +373,12 @@ export async function checkGBPConnection(clientId: string): Promise<GBPConnectio
         };
       }
       const refreshed = await refreshAccessToken(refreshToken);
-      token = refreshed.accessToken;
-      await db('integrations').where({ id: row.id }).update({
-        oauth_access_token: token,
+      const saved = await db('integrations').where({ id: row.id, status: 'connected', oauth_access_token: token }).update({
+        oauth_access_token: refreshed.accessToken,
         oauth_expires_at: refreshed.expiresAt,
       });
+      if (!saved) return changed;
+      token = refreshed.accessToken;
     }
 
     const accounts = await getAccounts(token);
@@ -394,14 +389,16 @@ export async function checkGBPConnection(clientId: string): Promise<GBPConnectio
       }
     }
 
-    await db('integrations').where({ id: row.id })
-      .update({ status: 'connected', error_message: null, updated_at: new Date() });
+    const saved = await db('integrations').where({ id: row.id, status: 'connected', oauth_access_token: token })
+      .update({ error_message: null, updated_at: new Date() });
+    if (!saved) return changed;
 
     return { reachable: true, accounts: accounts.length, locations, error: null };
   } catch (e) {
     const message = (e as Error).message;
-    await db('integrations').where({ id: row.id })
-      .update({ status: 'disconnected', error_message: message.slice(0, 500), updated_at: new Date() });
+    await db('integrations').where({ id: row.id, status: 'connected', oauth_access_token: token })
+      .update({ error_message: message.slice(0, 500), updated_at: new Date(),
+        ...(e instanceof GBPAuthError ? { status: 'disconnected', oauth_access_token: null, oauth_refresh_token: null } : {}) });
     return { reachable: false, accounts: 0, locations: [], error: message };
   }
 }

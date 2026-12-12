@@ -47,12 +47,6 @@ describe('review source consistency', () => {
     expect(reviewsJob).toMatch(key);
   });
 
-  it('EMR skips Google for clients with their own Google connection', () => {
-    // The guard against storing one review twice under two different ids.
-    expect(reviewsJob).toMatch(/gbpConnectedClientIds/);
-    expect(reviewsJob).toMatch(/toLowerCase\(\) === 'google'/);
-  });
-
   it('GBP sync is opt-out now that the quota blocker is gone', () => {
     // It was opt-in while Google had not granted the quota. Leaving it opt-in
     // means a connected Google account silently does nothing.
