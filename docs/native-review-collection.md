@@ -22,7 +22,20 @@ Spam controls: strict schema, bounded message/contact fields, honeypot and ten P
 
 ## Channel boundary
 
-The [EMR API reference](https://www.embedmyreviews.com/docs/api/) checked September 10, 2026 documents campaign listing and invitation submission, but does not document a REST campaign destination-edit endpoint. This does not prove whether an operator can configure an external collection URL in the vendor UI. Until inspected and tested per channel, email and SMS retain their existing verified vendor-hosted flow. No campaign template, recipient list, widget or issued QR is silently migrated. #205 stays open for channel acceptance.
+The December 13 read-only inspection of the empty QA email campaign found a
+vendor-form selector, CTA/signature text fields, branding/plain-text options and
+sequence/duplicate controls, with no custom destination URL field in those
+controls. Configuration was unchanged across reads and Invitees remained empty.
+This narrows the remaining #205 scope to channel migration; the native direct
+sharing pilot has passed. See the [current evidence](QA-DISPOSABLE-LAUNCH-2026-12-13.md).
+
+The [EMR API reference](https://www.embedmyreviews.com/docs/api/), rechecked
+December 13, documents campaign listing and invitation submission, but no REST
+campaign destination-edit endpoint. Together with the inspected UI, this does not
+establish a supported external-destination configuration path. Supported email
+therefore retains its verified vendor-hosted flow; SMS remains outside the
+accepted launch scope. No campaign template, recipient list, widget or issued QR
+is silently migrated. #205 stays open for channel acceptance.
 
 ## Deployment and rollback
 
@@ -32,6 +45,13 @@ Migration `20260910010000_native_collection` adds the link table and additive fe
 
 Backend integration tests exercise two-account isolation, direct issuance without a provider mapping, deterministic destination, all ratings, exact/concurrent retries, contact consent, malicious fields, spam limits, authenticated QR generation, invalid/retired links, revision/identity changes, rating filters and pagination. Browser acceptance uses an isolated mapping fixture and normal customer login, downloads a PNG, exercises mobile/keyboard controls, simulates a lost response after DB commit, observes one feedback record in the inbox and revokes the link. No public Google review or real invitation is submitted.
 
-Production acceptance and final test counts are recorded on the pull request. Owner-controlled real-business acceptance remains #208.
+The December 13 production pilot used two normally registered disposable accounts
+and the previously confirmed Light Hawk listing. It passed actual QR decoding,
+all five rating paths, mobile/keyboard use, one saved feedback after a dropped
+successful response, owner follow-up/export, cross-account denial and link
+rotation/revocation. The link was disabled afterward. See
+[live acceptance and fixture boundaries](QA-DISPOSABLE-LAUNCH-2026-12-13.md).
+This completes direct-sharing/native-feedback acceptance; vendor campaign
+destination migration and owner Google lifecycle checks remain separate.
 
 The parallel CI suite exposed a mapping-save PostgreSQL deadlock against concurrent account activity. Mapping saves now retry only rolled-back SQL deadlocks (maximum three attempts), re-running revision/identity/freshness checks without repeating the provider inspection. Other failures are not retried; exhausted deadlocks return a recoverable 409. Regression tests cover retry selection and bounds.
