@@ -1,3 +1,4 @@
+import { reviewSourcePresenceUpdate } from '../services/review_source_presence';
 import { startReviewSync, currentReviewSync, completeReviewSync, failReviewSync, reviewNotificationCovered } from '../services/review_sync_state';
 import { providerRoutes, withProviderRoute } from '../services/provider_routing';
 import { Job } from 'bullmq';
@@ -86,6 +87,7 @@ export async function processReviews(_job: Job): Promise<void> {
         // A reply approved/reconciled while this fetch was in flight is newer than this snapshot.
         const response = previous ? await trx('review_responses').where({review_id:previous.id}).first() : null;
         const keepReply = response && new Date(response.updated_at) >= attempt!.startedAt;
+        const presenceFields = previous?.source_presence_observed_at && new Date(previous.source_presence_observed_at) >= attempt!.startedAt ? {} : reviewSourcePresenceUpdate(review);
         const replyFields = keepReply ? {} : {replied:review.replied,reply_date:review.replyDate ? new Date(review.replyDate) : null,emr_reply_text:review.replyText};
         await trx('reviews')
           .insert({
@@ -109,6 +111,7 @@ export async function processReviews(_job: Job): Promise<void> {
             hidden: review.hidden,
             avatar_url: review.avatarUrl,
             verified: review.verified,
+            ...presenceFields,
           })
           .onConflict(['client_id', 'platform', 'external_review_id'])
           .merge({
@@ -122,6 +125,7 @@ export async function processReviews(_job: Job): Promise<void> {
             hidden: review.hidden,
             avatar_url: review.avatarUrl,
             verified: review.verified,
+            ...presenceFields,
             ingested_at: now,
           });
       }

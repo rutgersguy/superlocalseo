@@ -13,7 +13,7 @@ test('private feedback guide and saved follow-up work without publishing or cont
     await page.getByRole('button', { name: /^Private Feedback(?: \d+)?$/ }).click();
     await page.getByText('How private feedback works', { exact: true }).click();
     await expect(page.getByText(/Saving a status or internal note does not send a message/)).toBeVisible();
-    await expect(page.getByText(/Older submissions and later changes may not appear here/)).toBeVisible();
+    await expect(page.getByText(/Older submissions may be missing/)).toBeVisible();
     const card = page.locator('div.bg-white.rounded-xl.p-4').filter({ has: page.getByText('Follow-up browser fixture', { exact: true }) });
     await card.getByText('Manage follow-up', { exact: true }).click();
     await card.getByLabel('Follow-up status').selectOption('in_progress');

@@ -1,4 +1,5 @@
 import { randomInt } from 'crypto';
+import { parseReviewSourcePresence, ReviewSourcePresence } from './review_source_presence';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 
@@ -6,7 +7,7 @@ import { logger } from '../utils/logger';
 const BASE_URL = () => `${config.embedmyreviews.baseUrl}/api/v1`;
 const AGENCY_BASE_URL = () => `${config.embedmyreviews.baseUrl}/api/agency/v1`;
 
-export interface EMRReview {
+export interface EMRReview extends ReviewSourcePresence {
   id: string;
   platform: string;
   author: string;
@@ -121,7 +122,7 @@ export async function fetchReviews(
     if (!r || !id(r.id) || typeof r.source !== 'string' || !r.source || !date(r.date) || !Number.isInteger(r.rating) || r.rating < 1 || r.rating > 5 || !Object.prototype.hasOwnProperty.call(r,'reply') || (r.reply !== null && typeof r.reply !== 'string') || (r.reply_date != null && !date(r.reply_date))) throw new Error('Provider review fields are incomplete.');
     if (opts.locationId && String(r.location_id) !== opts.locationId) throw new Error('Provider review location does not match the requested business.');
     if (opts.organizationId && String(r.organization_id) !== opts.organizationId) throw new Error('Provider review organization does not match the requested business.');
-    return {id:String(r.id),platform:r.source,author:r.author ?? '',rating:r.rating,body:r.message ?? '',date:r.date,url:r.source_url ?? null,replied:!!r.reply,replyDate:r.reply_date ?? null,replyText:r.reply,hidden:r.hidden ?? false,avatarUrl:r.avatar ?? null,verified:r.verified ?? null};
+    return {...parseReviewSourcePresence(r),id:String(r.id),platform:r.source,author:r.author ?? '',rating:r.rating,body:r.message ?? '',date:r.date,url:r.source_url ?? null,replied:!!r.reply,replyDate:r.reply_date ?? null,replyText:r.reply,hidden:r.hidden ?? false,avatarUrl:r.avatar ?? null,verified:r.verified ?? null};
   });
   return {reviews,...pagination(payload,page)};
 }
@@ -749,7 +750,7 @@ export interface EMRUnsubscribe {
 // supported REST endpoints. Assisted setup is tracked in campaign_setup_requests.
 
 /** Read authoritative reply state and tenant identity before publishing or reconciling. */
-export async function readReplyState(apiKey: string, emrReviewId: string): Promise<{ id: string; organizationId: string; locationId: string; source: string; reply: string | null; replyDate: Date | null }> {
+export async function readReplyState(apiKey: string, emrReviewId: string): Promise<{ id: string; organizationId: string; locationId: string; source: string; reply: string | null; replyDate: Date | null } & ReviewSourcePresence> {
   const res = await emrFetch(`/reviews/${encodeURIComponent(emrReviewId)}`, apiKey);
   if (!res.ok) throw new Error(`Unable to check provider reply state (${res.status}).`);
   const payload = await res.json() as { data?: Record<string, unknown> };
@@ -757,5 +758,5 @@ export async function readReplyState(apiKey: string, emrReviewId: string): Promi
   const id = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) || (typeof v === 'string' && v.length > 0);
   if (!d || !id(d.id) || !id(d.organization_id) || !id(d.location_id) || typeof d.source !== 'string' || !Object.prototype.hasOwnProperty.call(d, 'reply') || (d.reply !== null && typeof d.reply !== 'string')) throw new Error('Provider reply state is incomplete. No reply was sent.');
   const date = typeof d.reply_date === 'string' && Number.isFinite(Date.parse(d.reply_date)) ? new Date(d.reply_date) : null;
-  return { id: String(d.id), organizationId: String(d.organization_id), locationId: String(d.location_id), source: d.source, reply: d.reply as string | null, replyDate: date };
+  return { ...parseReviewSourcePresence(d), id: String(d.id), organizationId: String(d.organization_id), locationId: String(d.location_id), source: d.source, reply: d.reply as string | null, replyDate: date };
 }

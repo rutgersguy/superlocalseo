@@ -306,6 +306,10 @@ export async function exportReviews(req: Request, res: Response, next: NextFunct
         'reviews.status',
         'reviews.body',
         'reviews.platform_url',
+        'reviews.source_status',
+        'reviews.source_removed_at',
+        'reviews.source_last_seen_at',
+        'reviews.source_restored_at',
       )
       .orderBy('reviews.review_date', 'desc') as Array<{
         review_date: Date | null;
@@ -317,9 +321,13 @@ export async function exportReviews(req: Request, res: Response, next: NextFunct
         status: string;
         body: string | null;
         platform_url: string | null;
+        source_status: string | null;
+        source_removed_at: Date | null;
+        source_last_seen_at: Date | null;
+        source_restored_at: Date | null;
       }>;
 
-    const headers = ['Date', 'Platform', 'Location', 'Author', 'Rating', 'Sentiment', 'Status', 'Review Text', 'URL'];
+    const headers = ['Date', 'Platform', 'Location', 'Author', 'Rating', 'Sentiment', 'Status', 'Review Text', 'URL', 'Source Status', 'Source Removed At', 'Source Last Seen At', 'Source Restored At'];
     const data = rows.map((r) => [
       r.review_date ? new Date(r.review_date).toISOString().split('T')[0] : null,
       r.platform,
@@ -330,6 +338,10 @@ export async function exportReviews(req: Request, res: Response, next: NextFunct
       r.status,
       r.body,
       r.platform_url,
+      r.source_status ?? 'unknown',
+      r.source_removed_at?.toISOString() ?? null,
+      r.source_last_seen_at?.toISOString() ?? null,
+      r.source_restored_at?.toISOString() ?? null,
     ]);
 
     sendCsv(res, 'reviews.csv', headers, data);

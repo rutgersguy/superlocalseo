@@ -47,7 +47,7 @@ describe('EMR transport retries', () => {
     global.fetch = jest.fn().mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: 1, organization_id: 2, location_id: 3, source: 'Google' } }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: 1, organization_id: 2, location_id: 3, source: 'Google', reply: null, reply_date: null } }), { status: 200 }));
     await expect(readReplyState('test', '1')).rejects.toThrow('incomplete');
-    await expect(readReplyState('test', '1')).resolves.toEqual({ id: '1', organizationId: '2', locationId: '3', source: 'Google', reply: null, replyDate: null });
+    await expect(readReplyState('test', '1')).resolves.toEqual({ id: '1', organizationId: '2', locationId: '3', source: 'Google', reply: null, replyDate: null, sourceStatus: null, sourceRemovedAt: undefined, sourceLastSeenAt: undefined, sourceRestoredAt: undefined });
   });
   it('does not mistake accepted publication for confirmed publication', async () => {
     global.fetch = jest.fn().mockResolvedValue(new Response('{}', { status: 202 }));

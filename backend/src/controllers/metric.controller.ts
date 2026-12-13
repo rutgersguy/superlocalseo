@@ -35,8 +35,8 @@ export async function get(req: Request, res: Response, next: NextFunction): Prom
       latestRanks(req.clientId, now), latestCitations(req.clientId, now),
       db('active_locations as locations').where('client_id', req.clientId).count('id as n').first(),
       db('keywords as k').join('active_locations as l', 'k.location_id', 'l.id').where('l.client_id', req.clientId).count('k.id as n').first(),
-      db('reviews').where('client_id', req.clientId).where('review_date', '<=', now).count('id as n').avg('rating as rating').first(),
-      db('reviews').where('client_id', req.clientId).whereBetween('review_date', [start, now]).count('id as n').first(),
+      db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'").where('client_id', req.clientId).where('review_date', '<=', now).count('id as n').avg('rating as rating').first(),
+      db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'").where('client_id', req.clientId).whereBetween('review_date', [start, now]).count('id as n').first(),
     ]);
     const ranks = summarizeRanks(rankRows);
     ok(res, { avgRank: ranks.avgRank, keywordsInTop3: ranks.keywordsInTop3, keywordsInTop10: ranks.keywordsInTop10,

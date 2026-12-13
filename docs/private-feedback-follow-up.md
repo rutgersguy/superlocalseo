@@ -14,7 +14,9 @@ This release adds no marketing consent, outreach automation, retention deletion,
 
 ## Coverage
 
-The inbox contains native submissions and EMR webhooks received by SuperLocalSEO. Historical EMR feedback and later edits are not backfilled or guaranteed complete; the existing first-seen vendor webhook semantics are retained. Empty filters mean no matching saved rows, not proof of no feedback at the source. Follow-up edits affect separate local columns and do not rewrite the original source message, rating or receipt timestamp.
+The inbox contains native submissions and EMR webhooks received by SuperLocalSEO. New vendor snapshots record source timestamps and organization/location provenance. Later events update source fields only when the timestamp is strictly newer and the binding still matches. Missing fields remain unchanged; explicit nulls in valid newer events clear nullable source fields. Vendor edits never reset follow-up status, assignment, notes, the local edit version, or the original receipt timestamp. A vendor reply is separate from local follow-up and does not mark an item Resolved.
+
+Historical feedback is not backfilled, and completeness is not guaranteed. Existing rows without a vendor timestamp need a complete matching source snapshot before later edits can safely apply. A conflicting or sparse first event leaves such rows unchanged for authoritative reconciliation; unknown-location legacy rows are never reassigned to a branch. Empty filters mean no matching saved rows, not proof of no feedback at the source. Follow-up edits affect separate local columns and do not rewrite source content. See [vendor feedback updates](vendor-feedback-updates.md) for ordering, validation and rollback details.
 
 Migration `20260910190000_private_feedback_follow_up` adds status, assignment, notes, editor/time and version fields. Its rollback preserves these records. Existing rows start with New; this is an untriaged local workflow state, not a claim of newly received source feedback.
 

@@ -68,7 +68,7 @@ export async function reviewTrend(req: Request, res: Response, next: NextFunctio
       };
     }).sort((a, b) => (b.reviewsGained ?? -1) - (a.reviewsGained ?? -1));
 
-    const ownGained = await db('reviews')
+    const ownGained = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
       .where({ client_id: req.clientId as string })
       .andWhere('review_date', '>=', since)
       .count('* as n')
@@ -91,13 +91,13 @@ export async function list(req: Request, res: Response, next: NextFunction): Pro
       .orderBy('name', 'asc');
 
     // Client's own review stats for comparison
-    const clientStats = await db('reviews')
+    const clientStats = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
       .where({ client_id: req.clientId })
       .whereNotNull('rating')
       .select(db.raw('AVG(rating)::numeric(3,1) as avg_rating, COUNT(*) as review_count'))
       .first() as { avg_rating: string | null; review_count: string } | undefined;
 
-    const platformBreakdown = await db('reviews')
+    const platformBreakdown = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
       .where({ client_id: req.clientId })
       .whereNotNull('rating')
       .select('platform')
