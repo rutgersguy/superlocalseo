@@ -186,21 +186,21 @@ export async function gatherReportData(
   const topKeywords = [...allKeywords].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity)).slice(0, 10);
 
   // ── Reviews ──────────────────────────────────────────────────────────────────
-  const totalReviewRows = (await db('reviews')
+  const totalReviewRows = (await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
     .where('client_id', clientId)
     .where('review_date', '<', periodEnd)
     .count('id as count')
     .avg('rating as avg_rating')
     .first()) as { count: string; avg_rating: string | null };
 
-  const newReviewRows = (await db('reviews')
+  const newReviewRows = (await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
     .where('client_id', clientId)
     .where('review_date', '>=', periodStart)
     .where('review_date', '<', periodEnd)
     .count('id as count')
     .first()) as { count: string };
 
-  const byPlatformRows = (await db('reviews')
+  const byPlatformRows = (await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
     .where('client_id', clientId)
     .where('review_date', '<', periodEnd)
     .select('platform')
@@ -302,7 +302,7 @@ export async function gatherReportData(
     }>;
 
   // ── Client stats for competitor comparison ────────────────────────────────────
-  const clientStatRow = await db('reviews')
+  const clientStatRow = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
     .where('client_id', clientId)
     .where('platform', 'google')
     .where('review_date', '<', periodEnd)
@@ -321,7 +321,7 @@ export async function gatherReportData(
   const atRisk = gapWithStatus.filter((k) => k.status === 'vulnerable' || k.status === 'absent').slice(0, 15);
 
   // ── Review sentiment ─────────────────────────────────────────────────────────
-  const sentimentRows = await db('reviews')
+  const sentimentRows = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
     .where('client_id', clientId)
     .where('review_date', '<', periodEnd)
     .whereNotNull('sentiment')

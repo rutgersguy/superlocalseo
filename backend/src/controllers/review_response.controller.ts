@@ -1,3 +1,4 @@
+import { requireReviewPresent } from '../services/review_source_presence';
 import { immutableReplyStates, publishReply, reconcileReply } from '../services/reply_publication';
 import { mappingError } from '../services/provider_mapping.service';
 import { Request, Response, NextFunction } from 'express';
@@ -18,6 +19,7 @@ export async function draft(req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
+    requireReviewPresent(review);
     if (!review.body) {
       err(res, 'Review has no text to respond to', 400, 'NO_REVIEW_BODY');
       return;
@@ -36,7 +38,8 @@ export async function draft(req: Request, res: Response, next: NextFunction): Pr
 
     const response = await db.transaction(async trx => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`reply:${reviewId}`]);
-      const currentReview = await trx('reviews').where({ id: reviewId, client_id: req.clientId }).first();
+      const currentReview = await trx('reviews').where({ id: reviewId, client_id: req.clientId }).forUpdate().first();
+      requireReviewPresent(currentReview);
       const existing = await trx('review_responses').where({ review_id: reviewId, client_id: req.clientId }).forUpdate().first();
       if (currentReview?.replied || (existing && immutableReplyStates.includes(existing.status))) throw mappingError('An existing or unresolved publication cannot be replaced by a draft.');
       const values = { draft_body: draftText, final_body: null, status: 'draft', approved_at: null, updated_at: new Date() };
@@ -61,6 +64,7 @@ export async function update(req: Request, res: Response, next: NextFunction): P
 
     const response = await db.transaction(async trx => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`reply:${reviewId}`]);
+      requireReviewPresent(await trx('reviews').where({ id: reviewId, client_id: req.clientId }).forUpdate().first());
       const existing = await trx('review_responses').where({ review_id: reviewId, client_id: req.clientId }).forUpdate().first();
       if (!existing) throw mappingError('No response draft found — generate one first', 404);
       if (immutableReplyStates.includes(existing.status)) throw mappingError('An existing or unresolved publication cannot be edited.');

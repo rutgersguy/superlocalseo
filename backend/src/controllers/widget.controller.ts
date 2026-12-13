@@ -33,7 +33,7 @@ export async function publicWidget(req: Request, res: Response, next: NextFuncti
 
     const cfg = { ...DEFAULT_CONFIG, ...(client.widget_config as object ?? {}) };
 
-    const reviews = await db('reviews')
+    const reviews = await db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
       .where({ client_id: client.id })
       .where('rating', '>=', cfg.minRating)
       .whereNotNull('body')

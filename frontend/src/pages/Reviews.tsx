@@ -27,6 +27,11 @@ interface Review {
   replied?: boolean | null;
   replyDate?: string | null;
   platformUrl?: string | null;
+  sourceStatus?: 'live' | 'removed' | null;
+  sourceRemovedAt?: string | null;
+  sourceLastSeenAt?: string | null;
+  sourceRestoredAt?: string | null;
+  emrReplyText?: string | null;
 }
 
 interface ReviewResponse {
@@ -78,12 +83,22 @@ const TREND_RANGES: { label: string; value: TrendRange }[] = [
 
 // ─── AI Response Panel ────────────────────────────────────────────────────────
 
-function ResponsePanel({ reviewId, reviewBody }: { reviewId: string; reviewBody: string }) {
+function ResponsePanel({ reviewId, reviewBody, removed }: { reviewId: string; reviewBody: string; removed: boolean }) {
   const { data, mutate, isLoading } = useSWR<{ success: boolean; data: ReviewResponse | null }>(
     `/reviews/${reviewId}/response`, fetcher,
   );
 
   const [drafting, setDrafting] = useState(false);
+  const [checkMessage, setCheckMessage] = useState('');
+  const checkPublication = async () => {
+    setSaving(true);
+    try {
+      const result = await apiFetch<{success:boolean;data?:{published:boolean};error?:{message:string}}>(`/reviews/${reviewId}/reconcile`, {method:'POST'});
+      if (!result.success) throw new Error(result.error?.message ?? 'Unable to check publication.');
+      setCheckMessage(result.data?.published ? 'Publication confirmed.' : 'No reply is visible yet. No resend was attempted.');
+      await mutate();
+    } catch (error) { setCheckMessage((error as Error).message); } finally { setSaving(false); }
+  };
   const [editText, setEditText] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -146,10 +161,13 @@ function ResponsePanel({ reviewId, reviewBody }: { reviewId: string; reviewBody:
     <p className="font-medium">{response.status === 'posted' ? 'Published reply' : response.status === 'reply_conflict' ? 'A different reply exists at the provider' : 'Publication needs confirmation'}</p>
     <p className="whitespace-pre-wrap">{response.finalBody ?? response.draftBody}</p>
     {response.lastPublishError && <p className="text-amber-800">{response.lastPublishError}</p>}
-    {['publishing', 'uncertain'].includes(response.status) && <p>Open the reply dialog to check publication status. Do not submit the reply again.</p>}
+    {['publishing', 'uncertain'].includes(response.status) && <button disabled={saving} onClick={() => void checkPublication()} className="text-brand-600 underline disabled:opacity-50">{saving ? 'Checking…' : 'Check publication status'}</button>}
+    {checkMessage && <p role="status">{checkMessage}</p>}
   </div>;
 
   if (isLoading) return <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-400">Loading response…</div>;
+
+  if (removed) return <div className="mt-3 text-sm text-slate-600"><p>Reply history is retained. New replies are unavailable while the review is reported removed.</p>{response && <p className="mt-2 whitespace-pre-wrap">{response.finalBody ?? response.draftBody}</p>}</div>;
 
   if (!reviewBody) return (
     <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-400 italic">
@@ -353,12 +371,13 @@ function ReviewCard({ review, onReplyPosted }: { review: Review; onReplyPosted: 
 
   // Replies publish through EMR, so only EMR-sourced reviews qualify. A GBP/Facebook-sourced
   // row carries that platform's own id, which EMR's reply endpoint would not recognise.
-  const canReply = review.source === 'emr' && ['google', 'facebook'].includes(review.platform.toLowerCase()) && !review.replied;
+  const removed = review.sourceStatus === 'removed';
+  const canReply = !removed && review.source === 'emr' && ['google', 'facebook'].includes(review.platform.toLowerCase()) && !review.replied;
   const alreadyPosted = !!review.replied;
 
   return (
     <div className="bg-white rounded-xl shadow-card p-5">
-      {showReplyModal && (
+      {showReplyModal && !removed && (
         <PostReplyModal
           review={review}
           onClose={() => setShowReplyModal(false)}
@@ -372,7 +391,8 @@ function ReviewCard({ review, onReplyPosted }: { review: Review; onReplyPosted: 
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold text-slate-900 text-sm">{review.authorName}</span>
               <PlatformBadge platform={review.platform} />
-              {review.status === 'new' && !review.replied && (
+              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${removed ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{removed ? 'Reported removed' : review.sourceStatus === 'live' ? review.sourceRestoredAt ? 'Restored' : 'Provider reports live' : 'Presence unverified'}</span>
+              {!removed && review.status === 'new' && !review.replied && (
                 <span className="text-xs bg-yellow-100 text-yellow-700 font-medium px-2 py-0.5 rounded-full">New</span>
               )}
               {alreadyPosted && (
@@ -415,12 +435,15 @@ function ReviewCard({ review, onReplyPosted }: { review: Review; onReplyPosted: 
               showResponse ? 'bg-brand-50 text-brand-600 border-brand-200' : 'text-slate-500 border-slate-200 hover:bg-slate-50'
             }`}
           >
-            {showResponse ? 'Hide' : 'Respond'}
+            {showResponse ? 'Hide' : removed ? 'Reply history' : 'Respond'}
           </button>
         </div>
       </div>
       <p className="mt-3 text-sm text-slate-700 leading-relaxed line-clamp-3">{review.body}</p>
-      {showResponse && <ResponsePanel reviewId={review.id} reviewBody={review.body} />}
+      {removed && <p className="mt-2 text-xs text-amber-800">Removed from the review site{review.sourceRemovedAt ? ` · Reported ${new Date(review.sourceRemovedAt).toLocaleDateString()}` : ''}{review.sourceLastSeenAt ? ` · Last seen ${new Date(review.sourceLastSeenAt).toLocaleDateString()}` : ''}. Retained in your inbox; excluded from current totals.</p>}
+      {!removed && review.sourceStatus === 'live' && review.sourceRestoredAt && <p className="mt-2 text-xs text-slate-500">Restored on {new Date(review.sourceRestoredAt).toLocaleDateString()} according to the review provider.</p>}
+      {removed && review.emrReplyText && <p className="mt-2 text-sm text-slate-600">Saved reply: {review.emrReplyText}</p>}
+      {showResponse && <ResponsePanel reviewId={review.id} reviewBody={review.body} removed={removed} />}
     </div>
   );
 }
@@ -533,10 +556,11 @@ export default function Reviews() {
   const [platform, setPlatform] = useState('All');
   const [rating, setRating] = useState('All');
   const [status, setStatus] = useState('All');
+  const [sourceStatus, setSourceStatus] = useState('');
   const [search, setSearch] = useState('');
   const [trendRange, setTrendRange] = useState<TrendRange>(30);
 
-  const filterKey=JSON.stringify([locationId,platform,rating,status,search]);
+  const filterKey=JSON.stringify([locationId,platform,rating,status,sourceStatus,search]);
   const [pagination,setPagination]=useState({key:'',page:1});
   const page=pagination.key===filterKey?pagination.page:1;
   const params = new URLSearchParams();
@@ -545,6 +569,7 @@ export default function Reviews() {
   if (platform !== 'All') params.set('platform', platform);
   if (rating !== 'All') params.set('rating', rating);
   if (status !== 'All') params.set('status', status.toLowerCase());
+  if (sourceStatus) params.set('sourceStatus', sourceStatus);
   if (search) params.set('search', search);
   const queryString = params.toString();
 
@@ -569,7 +594,7 @@ export default function Reviews() {
   // into the review portal and link their profiles. This banner is that handoff — it used to
   // be gated to operator admins, so normal clients were never told the account existed and
   // their Reviews page stayed empty forever.
-  const hasFilters = !!locationId || platform !== 'All' || rating !== 'All' || status !== 'All' || search.trim() !== '';
+  const hasFilters = !!locationId || platform !== 'All' || rating !== 'All' || status !== 'All' || sourceStatus !== '' || search.trim() !== '';
   const showEMRBanner = !error && !hasFilters && !isLoading && totalReviews === 0 && feedbackTotal === 0;
 
   return (
@@ -698,8 +723,10 @@ export default function Reviews() {
               className="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500">
               {STATUSES.map((s) => <option key={s}>{s}</option>)}
             </select>
+            <select aria-label="Review source presence" value={sourceStatus} onChange={e => setSourceStatus(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm"><option value="">All source states</option><option value="live">Provider reports live</option><option value="removed">Reported removed</option><option value="restored">Restored</option><option value="unknown">Presence unverified</option></select>
             <input aria-label="Search reviews" type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search reviews..."
               className="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+            <p className="w-full text-xs text-slate-500">Source state comes from your review provider. “Live” may include sources that are not checked for removals. Current totals and trends exclude reported removals; the inbox and exports retain them.</p>
           </div>
 
           {error && <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">Failed to load reviews. Please refresh.</div>}
@@ -718,7 +745,7 @@ export default function Reviews() {
             </div>
           ) : error ? null : reviews.length === 0 ? (
             <div className="bg-white rounded-xl shadow-card p-12 text-center">
-              <EmptyState title={hasFilters ? 'No reviews match these filters' : 'No review data yet'} description={hasFilters ? 'Try another platform or rating, or clear your search.' : 'Reviews appear after your review source synchronizes. Check your connection if you already have reviews on Google.'} action={hasFilters ? <button className="workspace-button workspace-button-secondary" onClick={() => { setPlatform('All'); setRating('All'); setStatus('All'); setSearch(''); }}>Clear filters</button> : undefined} />
+              <EmptyState title={hasFilters ? 'No reviews match these filters' : 'No review data yet'} description={hasFilters ? 'Try another platform or rating, or clear your search.' : 'Reviews appear after your review source synchronizes. Check your connection if you already have reviews on Google.'} action={hasFilters ? <button className="workspace-button workspace-button-secondary" onClick={() => { setPlatform('All'); setRating('All'); setStatus('All'); setSourceStatus(''); setSearch(''); }}>Clear filters</button> : undefined} />
             </div>
           ) : (
             <div className="grid gap-4">

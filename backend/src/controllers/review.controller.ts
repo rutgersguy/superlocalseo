@@ -11,6 +11,7 @@ export const listQuerySchema = z.object({
   rating: z.coerce.number().int().min(1).max(5).optional(),
   status: z.string().optional(),
   search: z.string().optional(),
+  sourceStatus: z.enum(['live', 'removed', 'restored', 'unknown']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -40,6 +41,10 @@ function formatReview(r: Record<string, unknown>) {
     hidden: r.hidden,
     avatarUrl: r.avatar_url,
     verified: r.verified,
+    sourceStatus: r.source_status ?? null,
+    sourceRemovedAt: r.source_removed_at ?? null,
+    sourceLastSeenAt: r.source_last_seen_at ?? null,
+    sourceRestoredAt: r.source_restored_at ?? null,
   };
 }
 
@@ -55,6 +60,9 @@ export async function list(req: Request, res: Response, next: NextFunction): Pro
       if (!owned) { err(res, 'Location not found', 404); return; }
       baseQuery = baseQuery.where({ location_id: query.locationId });
     }
+    if (query.sourceStatus === 'unknown') baseQuery = baseQuery.whereNull('source_status');
+    else if (query.sourceStatus === 'restored') baseQuery = baseQuery.where({ source_status: 'live' }).whereNotNull('source_restored_at');
+    else if (query.sourceStatus) baseQuery = baseQuery.where({ source_status: query.sourceStatus });
     if (platform) baseQuery = baseQuery.where({ platform });
     if (rating !== undefined) baseQuery = baseQuery.where({ rating });
     if (status === 'responded') baseQuery = baseQuery.where({replied:true});

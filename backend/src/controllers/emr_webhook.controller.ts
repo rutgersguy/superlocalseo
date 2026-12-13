@@ -77,7 +77,7 @@ async function processWebhook(req: Request): Promise<void> {
   const now = new Date();
 
   try {
-    if (eventType === 'review-created' || eventType === 'review-updated') {
+    if (['review-created', 'review-updated', 'review-removed', 'review-restored'].includes(eventType)) {
       if (!clientId) return;
       // Notifications are hints, never authoritative snapshots. Re-read the scoped API
       // for legacy and explicit routes so delayed events cannot restore stale content.

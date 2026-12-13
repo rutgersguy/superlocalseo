@@ -86,7 +86,7 @@ export async function reviewsTrend(req: Request, res: Response, next: NextFuncti
       from.setDate(from.getDate() - (q.days ?? 30));
     }
 
-    let volumeQuery = db('reviews')
+    let volumeQuery = db('reviews').whereRaw("source_status IS DISTINCT FROM 'removed'")
       .where('reviews.client_id', req.clientId)
       .where('reviews.review_date', '>=', from)
       .where('reviews.review_date', '<=', to)
@@ -200,12 +200,12 @@ export async function exportCsv(req: Request, res: Response, next: NextFunction)
     } else {
       const rows = await db('reviews')
         .where('client_id', req.clientId)
-        .select('platform', 'author_name', 'rating', 'status', 'sentiment', 'review_date', 'body')
+        .select('platform', 'author_name', 'rating', 'status', 'sentiment', 'review_date', 'body', 'source_status', 'source_removed_at', 'source_last_seen_at', 'source_restored_at')
         .orderBy('review_date', 'desc');
 
-      const header = 'platform,author_name,rating,status,sentiment,review_date,body\n';
+      const header = 'platform,author_name,rating,status,sentiment,review_date,body,source_status,source_removed_at,source_last_seen_at,source_restored_at\n';
       const csv = header + rows.map((r: Record<string, unknown>) =>
-        [r.platform, r.author_name, r.rating, r.status, r.sentiment, r.review_date, r.body].map(csvCell).join(','),
+        [r.platform, r.author_name, r.rating, r.status, r.sentiment, r.review_date, r.body, r.source_status ?? 'unknown', r.source_removed_at, r.source_last_seen_at, r.source_restored_at].map(csvCell).join(','),
       ).join('\n');
 
       res.setHeader('Content-Type', 'text/csv');
