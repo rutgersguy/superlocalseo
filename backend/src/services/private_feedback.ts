@@ -13,7 +13,7 @@ export const feedbackUpdate = z.object({
   assignedUserId: z.string().uuid().nullable(),
   notes: z.string().max(4000),
 }).strict();
-export const feedbackCoverage = 'This inbox shows feedback received through your review page and connected review campaigns. Older submissions may be missing. Later changes appear only when a safely dated update can be matched to a saved response.';
+export const feedbackCoverage = 'This inbox shows feedback received through your review page and connected review campaigns. Older submissions may be missing. Connected campaign feedback can refresh from provider updates; some older responses may need support before changes can appear.';
 
 function maskName(name: string | null): string | null {
   return name ? name.trim().split(/\s+/).map(p => p[0] + '***').join(' ') : null;

@@ -1,5 +1,21 @@
 # Commercial release status
 
+## December 13, 2026 review and feedback lifecycle update
+
+Two #206 gaps are addressed: provider-reported removal/restoration is retained in
+the review inbox, and dated vendor feedback updates can refresh saved responses.
+Removed reviews stay in history and exports, are excluded from current metrics
+and widgets, and cannot receive new replies. Existing uncertain replies can still
+be checked without resending. Vendor updates preserve team follow-up and reject
+stale events or mismatched business bindings. Older unversioned feedback needs a
+matching baseline before later edits can apply; historical backfill is not included.
+
+The [release evidence](QA-REVIEW-FEEDBACK-LIFECYCLE-2026-12-13.md) distinguishes
+isolated lifecycle simulations from the real Light Hawk read/import. Actual Google
+removal/restoration and an authorized public-reply test remain follow-ups.
+**Assisted single-location launch remains GO.** The release PR records combined
+validation, CI and post-rebuild production checks.
+
 ## December 13, 2026 disposable-account acceptance
 
 **Assisted single-location launch remains GO.** Two disposable accounts completed

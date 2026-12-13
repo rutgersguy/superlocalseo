@@ -48,7 +48,7 @@ describe('private feedback management authorization and recovery', () => {
     expect(result.status).toBe(200); expect(result.body.data.total).toBe(1);
     expect(result.body.data).toMatchObject({ canManage: false, assignees: [] });
     expect(result.body.data.coverage).toContain('Older submissions may be missing');
-    expect(result.body.data.coverage).toContain('Later changes appear only when a safely dated update can be matched to a saved response');
+    expect(result.body.data.coverage).toContain('some older responses may need support before changes can appear');
     expect(result.body.data.coverage).not.toMatch(/\bEMR\b|EmbedMyReviews/i);
     expect(result.body.data.feedback[0]).not.toHaveProperty('notes');
     expect(JSON.stringify(result.body)).not.toContain('secret@example.com');
