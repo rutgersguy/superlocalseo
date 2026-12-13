@@ -10,7 +10,8 @@ export async function reviewSyncView(clientId: string, route: ProviderRoute | nu
   const same = saved && Object.keys(route).every(k => saved.route?.[k] === route[k as keyof ProviderRoute]);
   const source = await googleReviewSourceState(clientId, query);
   const currentSuccess = same && !source.conflict && importAfterGoogleSourceChange(saved.last_success_at, source);
-  const stored = await query('reviews').where({ client_id: clientId, source: 'emr', emr_provider_location_id: route.providerLocationId }).select(query.raw("count(*) as n, count(*) filter (where source_status = 'removed') as removed, count(*) filter (where source_status is null) as unknown")).first();
+  // Build the fragment with db; the query may be a connection-bound adapter used by admin recovery.
+  const stored = await query('reviews').where({ client_id: clientId, source: 'emr', emr_provider_location_id: route.providerLocationId }).select(db.raw("count(*) as n, count(*) filter (where source_status = 'removed') as removed, count(*) filter (where source_status is null) as unknown")).first();
   const integration = await query('integrations').where({ client_id: clientId, provider: 'embedmyreviews' }).first();
   let status = same ? saved.status : 'not_checked';
   if (integration?.status !== 'connected' || !integration.api_key_encrypted) status = 'not_connected';
