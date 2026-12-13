@@ -2,6 +2,7 @@ import { resolveProviderRoute, withProviderRoute, ProviderRoute } from '../servi
 import { Request, Response } from 'express';
 import { logger } from '../utils/logger';
 import { db } from '../db/connection';
+import { applyVendorFeedback } from '../services/vendor_feedback';
 
 /**
  * Inbound EmbedMyReviews webhook handler.
@@ -85,27 +86,12 @@ async function processWebhook(req: Request): Promise<void> {
     } else if (eventType === 'private-feedback-created' || eventType === 'private-feedback-updated') {
       if (!clientId) return;
 
-      const name = [data.first_name, data.last_name].filter(Boolean).join(' ') || null;
-
-      await withProviderRoute(resolvedRoute!, async trx => {
-      await trx('private_feedback')
-        .insert({
-          client_id: clientId,
-          location_id: localLocationId,
-          emr_feedback_id: data.id as string,
-          campaign_id: (data.campaign_id ?? null) as string | null,
-          contact_name: name,
-          contact_email: (data.email ?? null) as string | null,
-          contact_phone: (data.phone ?? null) as string | null,
-          rating: (data.rating ?? null) as number | null,
-          message: (data.message ?? null) as string | null,
-          received_at: data.created_at ? new Date(data.created_at as string) : now,
-        })
-        .onConflict(['emr_feedback_id'])
-        .ignore();
-
-      });
-      logger.info('EMR private feedback received via webhook', { clientId, feedbackId: data.id });
+      const outcome = await withProviderRoute(resolvedRoute!, trx => applyVendorFeedback(trx, resolvedRoute!, data, body, now));
+      if (outcome === 'invalid' || outcome === 'binding_mismatch' || outcome === 'legacy_needs_reconciliation') {
+        logger.warn('EMR private feedback retained without applying event', { clientId, outcome });
+      } else {
+        logger.info('EMR private feedback processed', { clientId, outcome });
+      }
 
     } else {
       logger.info('EMR webhook: unhandled event type', { eventType });
