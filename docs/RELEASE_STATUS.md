@@ -1,5 +1,28 @@
 # Commercial release status
 
+## December 13, 2026 disposable-account acceptance
+
+**Assisted single-location launch remains GO.** Two disposable accounts completed
+normal browser signup and onboarding on production, creating separate real provider
+organizations/locations. Repeated provisioning and setup requests reused the saved
+resources. Both branded Google connection pages opened; unselected profiles stayed
+awaiting authorization and import was correctly blocked.
+
+The live native QR/private-feedback pilot also passed using the previously
+confirmed Light Hawk listing in a separate QA workspace: downloaded QR decoding,
+all five rating paths, mobile/keyboard use, one stored response after a lost-response
+retry, saved owner follow-up/export, cross-account isolation, rotation and revocation.
+This completes the previously unperformed direct-sharing/native-feedback pilot;
+it does not establish vendor-email destination migration or Google edit/deletion
+and public-reply behavior. An independent isolated run passed **63 backend tests
+/ 7 suites**, **22 browser scenarios** and both builds.
+
+See [disposable-account evidence](QA-DISPOSABLE-LAUNCH-2026-12-13.md) for the exact
+live/isolated boundaries and fixture closeout. Owner Google consent/revocation,
+later second-profile acceptance and authorized public reply testing remain separate.
+Campaign configuration continues to require an operator. The dated sections below
+preserve earlier evidence; their pending native-pilot wording is superseded here.
+
 ## December 12, 2026 assisted launch closeout
 
 **Supported launch: assisted, single-location onboarding and email campaigns.**

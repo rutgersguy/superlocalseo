@@ -1,5 +1,10 @@
 # Assisted launch and admin recovery — December 12, 2026
 
+**December 13 follow-up:** The previously pending production-native disposable
+signup and QR/private-feedback pilot now passed. See
+[the new acceptance record](QA-DISPOSABLE-LAUNCH-2026-12-13.md). The December 12
+inventory and pending-pilot statements below remain dated observations.
+
 This release targets assisted, single-location onboarding and email campaigns.
 The owner confirmed that Light Hawk Studios is the only available managed Google
 profile. The second-profile live test is deferred; it is not a prerequisite for
