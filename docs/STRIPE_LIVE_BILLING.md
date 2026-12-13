@@ -2,6 +2,17 @@
 
 # Stripe live billing
 
+## MentionWatch uses a separate account — December 13, 2026
+
+MentionWatch's separate Stripe account is administered using `brent@nerdbox.com`.
+For finding it in Stripe's account/sandbox switcher, its verified **test sandbox**
+is named `MentionWatch.ai sandbox`, with account ID `acct_1UQSkkBrLOdY8Z90`.
+That sandbox ID is not a verified MentionWatch live account ID.
+
+SuperLocalSEO's live account remains `acct_1BbClXBjmrnTgLcA`. Never reuse
+SuperLocalSEO's live credentials for MentionWatch. Once MentionWatch's own live key
+is provided privately, verify its live account ID before configuring live billing.
+
 ## Live status — September 26, 2026
 
 The Stripe account is `acct_1BbClXBjmrnTgLcA`. Following representative verification
