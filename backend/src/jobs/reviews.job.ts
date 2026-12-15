@@ -249,6 +249,7 @@ export async function processReviews(_job: Job): Promise<void> {
     ? await db('integrations')
         .where({ provider: 'google', status: 'connected' })
         .whereNotNull('oauth_access_token')
+        .modify(q => { if (_job.data?.clientId) q.where('client_id', _job.data.clientId); })
         .select('client_id', 'oauth_access_token', 'oauth_refresh_token', 'oauth_expires_at')
     : [];
 
@@ -287,6 +288,7 @@ export async function processReviews(_job: Job): Promise<void> {
     .where({ provider: 'facebook', status: 'connected' })
     .whereNotNull('oauth_access_token')
     .whereNotNull('external_account_id')
+    .modify(q => { if (_job.data?.clientId) q.where('client_id', _job.data.clientId); })
     .select('client_id', 'oauth_access_token', 'external_account_id');
 
   for (const intg of fbIntegrations) {
