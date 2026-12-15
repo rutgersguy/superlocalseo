@@ -26,6 +26,13 @@ The frontend retains existing non-blocking Browserslist age and chunk-size
 warnings. A sandbox-denied initial test attempt was stopped and rerun with
 access to the disposable local database; it is not counted as a product failure.
 
+The first parallel PR run exposed a pre-existing account-scope bug: a targeted
+review job also read other customers' direct Google/Facebook connections. The
+queries now honor the requested client. The new two-account regression failed
+twice before the fix and passed afterward; all three related suites then passed
+together (**49 tests**) with parallel workers. The full PR checks are rerun on
+this fix; CI parallelism remains enabled.
+
 Independent review found and corrected owner-confirmation bypasses on manual
 paid routes, stale provider details across different campaigns for one location,
 concurrent preparation-state resets, unreadable provider lookup treated as
