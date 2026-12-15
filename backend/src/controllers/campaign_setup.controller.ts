@@ -4,6 +4,7 @@ import { db } from '../db/connection';
 import { ok, err } from '../utils/response';
 
 import { setupView, mappedCampaignClient, verificationBinding, CAMPAIGN_TEMPLATE_VERSION } from '../services/campaign_verification';
+import { onboardingSupportEmail } from '../services/onboarding_email';
 
 const schema = z.object({ locationId: z.string().uuid() });
 
@@ -30,7 +31,7 @@ export async function setupStatus(req: Request, res: Response, next: NextFunctio
     const client = await db('clients').where({ id: req.clientId }).first();
     const campaigns = await db('emr_campaigns').where({ client_id: req.clientId });
     const mappings = await db('provider_location_mappings').where({ client_id: req.clientId });
-    ok(res, { locations, requests: requests.map(r => setupView(r, fullLocations.find(l => l.id === r.location_id), mappedCampaignClient(client, fullLocations.find(l => l.id === r.location_id), mappings), campaigns, fullLocations.length)) });
+    ok(res, { locations, supportEmail: onboardingSupportEmail(), requests: requests.map(r => setupView(r, fullLocations.find(l => l.id === r.location_id), mappedCampaignClient(client, fullLocations.find(l => l.id === r.location_id), mappings), campaigns, fullLocations.length)) });
   } catch (e) { next(e); }
 }
 
@@ -42,7 +43,7 @@ export async function setupQueue(req: Request, res: Response, next: NextFunction
     const rows = await db('campaign_setup_requests as r')
       .join('clients as c', 'c.id', 'r.client_id').join('active_locations as l', 'l.id', 'r.location_id')
       .select('r.id', 'r.location_id as locationId', 'r.created_at as requestedAt', 'c.business_name as businessName', 'l.name as locationName',
-        'l.city', 'l.google_place_id as googlePlaceId', 'r.status', 'r.revision', 'r.verification', 'r.updated_at as updatedAt', 'c.emr_organization_id as organizationId', 'c.emr_location_id as providerLocationId', 'r.client_id as clientId')
+        'l.city', 'l.google_place_id as googlePlaceId', 'r.status', 'r.revision', 'r.verification', 'r.customer_action', 'r.updated_at as updatedAt', 'c.emr_organization_id as organizationId', 'c.emr_location_id as providerLocationId', 'r.client_id as clientId')
       .orderBy('r.created_at', 'asc').limit(50).offset((page - 1) * 50);
     const total = Number((await db('campaign_setup_requests as r').join('active_locations as l', 'l.id', 'r.location_id').count('r.id as n').first())?.n ?? 0);
     const campaigns = rows.length ? await db('emr_campaigns').whereIn('client_id', rows.map(r => r.clientId))
@@ -69,6 +70,7 @@ export async function setupQueue(req: Request, res: Response, next: NextFunction
 const updateSchema = z.object({
   revision: z.number().int().min(0), status: z.enum(['requested', 'in_progress', 'blocked', 'verified']),
   note: z.string().trim().min(5).max(2000),
+  customerAction: z.enum(['sender', 'reply_to', 'google_verification']).nullable().optional(),
   proof: z.object({ campaignId: z.string().min(1).max(255), googlePlaceId: z.string().regex(/^[A-Za-z0-9_-]{5,255}$/),
     templateVersion: z.literal(CAMPAIGN_TEMPLATE_VERSION),
     identity: z.literal(true), equalAccess: z.literal(true), optionalFeedback: z.literal(true),
@@ -78,6 +80,7 @@ const updateSchema = z.object({
 export async function updateSetup(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const id = z.string().uuid().parse(req.params.id); const p = updateSchema.parse(req.body);
+    if (p.customerAction && p.status !== 'blocked') { err(res, 'A customer action requires blocked setup status.', 400); return; }
     const result = await db.transaction(async trx => {
       await trx.raw("SELECT pg_advisory_xact_lock(hashtext('provider-location-mapping-v1'))");
       const r = await trx('campaign_setup_requests').where({ id }).forUpdate().first();
@@ -105,8 +108,10 @@ export async function updateSetup(req: Request, res: Response, next: NextFunctio
           binding: verificationBinding(location, client, campaign), verifiedAt: new Date().toISOString(), verifiedBy: req.userId };
       }
       const revision = r.revision + 1;
-      await trx('campaign_setup_requests').where({ id }).update({ status: p.status, revision, verification: verification ? JSON.stringify(verification) : null, updated_at: new Date() });
+      await trx('campaign_setup_requests').where({ id }).update({ status: p.status, revision, customer_action: p.status === 'blocked' ? p.customerAction ?? null : null, verification: verification ? JSON.stringify(verification) : null, updated_at: new Date() });
       await trx('campaign_setup_events').insert({ request_id: id, actor_id: req.userId, revision, status: p.status, note: p.note, verification: verification ? JSON.stringify(verification) : null });
+      if (p.customerAction) await trx('audit_logs').insert({ user_id: req.userId, action: 'onboarding.customer_action.recorded', resource_type: 'location', resource_id: r.location_id,
+        metadata: JSON.stringify({ customerAction: p.customerAction, requestId: id, revision, source: 'operator_inspection' }) });
       return { code: 200, revision };
     });
     if (result.code !== 200) { err(res, result.message!, result.code); return; }

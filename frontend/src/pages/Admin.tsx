@@ -814,7 +814,7 @@ function AdminCitationWizard({ onClose }: { onClose: () => void }) {
                 <p className="font-medium">{chosenLocation?.locationName} · {chosenLocation?.address}, {chosenLocation?.city}, {chosenLocation?.state}</p>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={detailsConfirmed} onChange={e => setDetailsConfirmed(e.target.checked)} />
-                  I have confirmed the business details with the customer and checked that each selected listing needs creation or correction.
+                  The owner has confirmed the current business details in the app. I have checked the provider details and that each selected listing needs creation or correction.
                 </label>
                 {chosenLocation?.subscriptionStatus !== 'active' && <p className="text-amber-700">Review the listing plan now. Submissions begin after the first paid Pro subscription payment.</p>}
               </div>
@@ -878,7 +878,8 @@ interface CitationSubmissionRow {
 }
 
 interface CitationsOverview {
-  credits: number;
+  credits: number | null;
+  listingReview: Array<{ location_id: string; reason_code: string; state_since: string; evidence: unknown; locationName: string; clientName: string }>;
   orders: Array<{ campaign_id: string; status: string; credits_reserved: number; locationName: string; clientName: string }>;
   byStatus: Record<string, number>;
   submissions: CitationSubmissionRow[];
@@ -920,7 +921,7 @@ function CitationsTab() {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <StatCard label="CB Credits Remaining" value={d.credits} sub="BrightLocal account" />
+          <StatCard label="CB Credits Remaining" value={d.credits ?? 'Unavailable'} sub="BrightLocal account" />
           <StatCard label="Live" value={d.byStatus['live'] ?? 0} sub="citations live" />
           <StatCard label="Pending / Submitted" value={(d.byStatus['pending'] ?? 0) + (d.byStatus['submitted'] ?? 0)} sub="in progress" />
           <StatCard label="Total Submissions" value={d.submissions.length} sub="all time" />
@@ -933,6 +934,15 @@ function CitationsTab() {
           {order.clientName} · {order.locationName}: {order.credits_reserved} credits reserved · {order.status === 'submitted' ? 'Order accepted' : 'Acceptance needs verification — do not resubmit'}
         </div>)}
       </div>}
+      {!!d?.listingReview?.length && <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-3">
+        <h4 className="font-semibold text-slate-900">Listing decisions needing review</h4>
+        {d.listingReview.map(item => <div key={item.location_id} className="text-sm text-slate-700">
+          <p className="font-medium">{item.clientName} · {item.locationName}</p>
+          <p>{item.reason_code.replace(/_/g, ' ')} · since {new Date(item.state_since).toLocaleDateString()}</p>
+          <details><summary className="cursor-pointer text-brand-700">Decision evidence</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(item.evidence, null, 2)}</pre></details>
+        </div>)}
+        <p className="text-xs">Reconcile any existing paid order with BrightLocal before taking action. Reserved or uncertain orders must not be retried.</p>
+      </section>}
       {/* Submissions table */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100">

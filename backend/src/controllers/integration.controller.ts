@@ -12,6 +12,7 @@ import { checkGBPConnection } from '../services/gbp.service';
 import { connectionState, safeConnectUrl } from '../services/emr_connection_state';
 import { redis } from '../db/redis';
 import { googleReviewSourceState, importAfterGoogleSourceChange, lockGoogleReviewSource, requireEmrGoogleSource } from '../services/google_review_source';
+import { enqueueGoogleOnboarding } from '../services/google_onboarding';
 
 function selectedLocation(req: Request): string | undefined {
   return z.string().uuid().optional().parse(req.body?.locationId ?? req.query.locationId);
@@ -45,6 +46,7 @@ export async function getEmrGoogleConnectLink(req: Request, res: Response, next:
       await redis.setex(cacheKey, 30, JSON.stringify(links)).catch(() => undefined);
     }
     const state = connectionState(links);
+    if (state.profileSelected) await enqueueGoogleOnboarding(clientId, route?.localLocationId).catch(() => undefined);
     const integration = await db('integrations').where({ client_id: clientId, provider: 'embedmyreviews' }).first();
     const row = await db('reviews').where({ client_id: clientId, source: 'emr' }).modify(q => { if (route?.mode === 'explicit') q.where({ location_id: route.localLocationId, emr_provider_location_id: route.providerLocationId }); }).whereRaw('lower(platform) = ?', ['google']).count('* as n').first();
     const mapping = route?.mode === 'explicit' ? await db('provider_location_mappings').where({ location_id: route.localLocationId }).first() : null;
@@ -76,8 +78,18 @@ export async function createEmrGoogleConnectLink(req: Request, res: Response, ne
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`emr-connect:${req.clientId}`]);
       const links = await listConnectLinks(key, locationId, 'google');
       const active = connectionState(links).connectUrl;
-      if (active) return links.find(l => l.connectUrl === active)!;
-      return createConnectLink(key, 'google', locationId);
+      const selected = active ? links.find(l => l.connectUrl === active)! : await createConnectLink(key, 'google', locationId);
+      if (route?.localLocationId) {
+        const phase = selected.completedOauthAt ? 'select_business' : 'awaiting_authorization';
+        // A deliberate reconnect invalidates human verification immediately, even
+        // before the next scheduled provider-history read observes the new link.
+        await trx('google_onboarding_checks').where({ location_id: route.localLocationId, client_id: req.clientId })
+          .whereNot('status', 'escalated').andWhere(q => q.whereNot('phase', phase).orWhere('status', 'manually_verified')).update({
+          status: 'waiting_customer', phase, reason_code: phase, reason: 'The customer started a new Google connection. Complete this selection before inspecting the profile again.',
+          state_since: new Date(), checked_at: new Date(),
+        });
+      }
+      return selected;
     });
     await redis.del(`emr:connect-state:${req.clientId}:${locationId}${route?.revision ? ':' + route.revision : ''}`).catch(() => undefined);
     ok(res, { connectUrl: safeConnectUrl(link.connectUrl, config.embedmyreviews.baseUrl), expiresAt: link.expiresAt });

@@ -20,6 +20,7 @@ export function setupView(row: any, location: any, client: any, campaigns: any[]
     v.binding === verificationBinding(location, client, campaign);
   return { id: row.id, locationId: row.location_id, requestedAt: row.created_at, updatedAt: row.updated_at,
     revision: row.revision, status: row.status === 'verified' && !valid ? 'needs_reverification' : row.status,
+    customerAction: row.status === 'blocked' ? row.customer_action ?? null : null,
     verifiedAt: valid ? v.verifiedAt : null, campaignName: valid ? campaign.name : null,
     templateVersion: valid ? v.templateVersion : null, requiredTemplateVersion: CAMPAIGN_TEMPLATE_VERSION };
 }

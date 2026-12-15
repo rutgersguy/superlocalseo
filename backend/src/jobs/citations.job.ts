@@ -6,6 +6,7 @@ import { db } from '../db/connection';
 import { UNAUDITABLE_KEYS } from '../config/directories.config';
 import { scanLocation, LocationNap } from '../services/citation_scan.service';
 import { logger } from '../utils/logger';
+import { listingDetailsSnapshot, listingDetailsHash } from '../services/listing_confirmation.service';
 
 /**
  * Monthly citation audit for active Pro accounts. Initial scoped scans remain available during trial.
@@ -44,6 +45,8 @@ interface LocationRow {
   postcode: string | null;
   telephone: string | null;
   industry: string | null;
+  website: string | null;
+  service_area: unknown;
 }
 
 export async function processCitations(job: Job): Promise<void> {
@@ -62,6 +65,8 @@ export async function processCitations(job: Job): Promise<void> {
       'locations.zip as postcode',
       'locations.phone as telephone',
       'clients.industry as industry',
+      'locations.website',
+      'locations.service_area',
     );
 
   if (job.data?.locationId && !clientId) throw new Error('A location scan requires clientId');
@@ -120,6 +125,7 @@ async function syncCitationsForLocation(loc: LocationRow): Promise<void> {
   await reserveUsage(loc.clientId, loc.locationId, 'citationScans');
   const results = await scanLocation(nap, dirs);
   const now = new Date();
+  const detailsHash = listingDetailsHash(listingDetailsSnapshot({ ...loc, zip: loc.postcode, phone: loc.telephone }, { industry: loc.industry }));
 
   // An upstream outage must never be written as "not listed". If NOTHING could
   // be determined for this location, treat it as a failure so the job surfaces
@@ -132,6 +138,7 @@ async function syncCitationsForLocation(loc: LocationRow): Promise<void> {
 
   const rows = results.map((r) => ({
     location_id: loc.locationId,
+    details_hash: detailsHash,
     directory: r.directory,
     // Retained for older readers of this table; verification_status is the truth.
     listed: r.status === 'listed',
@@ -160,6 +167,7 @@ async function syncCitationsForLocation(loc: LocationRow): Promise<void> {
   // yourself" instead of leaving a silent hole the customer reads as a pass.
   for (const key of UNAUDITABLE_KEYS) {
     rows.push({
+      details_hash: detailsHash,
       location_id: loc.locationId,
       directory: key,
       listed: false,

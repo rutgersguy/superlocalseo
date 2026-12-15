@@ -59,7 +59,7 @@ export async function validateApiKey(apiKey: string): Promise<boolean> {
 
 const DATA_API_BASE = 'https://api.brightlocal.com';
 
-async function blDataFetch(path: string, options: RequestInit = {}): Promise<Response> {
+async function blDataFetch(path: string, options: RequestInit = {}, retryRateLimit = true): Promise<Response> {
   const apiKey = config.brightlocal.apiKey;
   assertApiKey(apiKey);
 
@@ -77,7 +77,7 @@ async function blDataFetch(path: string, options: RequestInit = {}): Promise<Res
       },
     });
 
-    if (res.status === 429) {
+    if (res.status === 429 && retryRateLimit) {
       const retryAfter = parseInt(res.headers.get('retry-after') ?? '10', 10);
       logger.warn('BrightLocal Data API rate limited, backing off', { retryAfter });
       await new Promise((r) => setTimeout(r, retryAfter * 1000));
@@ -447,12 +447,20 @@ export async function fetchReputationReviews(
 // Find or auto-create a BL location (integer location_id) for our internal location UUID.
 // Used to obtain the location_id required by Citation Builder campaigns.
 
-async function findBlLocationByReference(reference: string): Promise<number | null> {
+async function findBlLocationByReference(reference: string, strict = false): Promise<number | null> {
   const res = await blDataFetch(`/manage/v1/locations?query=${encodeURIComponent(reference)}`);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (strict) throw new Error('Provider location lookup is unreadable');
+    return null;
+  }
   const data = (await res.json()) as {
+    total_count?: number;
     items?: Array<{ location: { location_id: number; location_reference?: string } }>;
   };
+  if (strict && (!Array.isArray(data.items) || !Number.isInteger(data.total_count) || data.total_count !== data.items.length
+    || data.items.some(item => !item.location || !Number.isInteger(item.location.location_id) || item.location.location_id <= 0 || typeof item.location.location_reference !== 'string'))) {
+    throw new Error('Provider location lookup is incomplete or malformed');
+  }
   const match = data.items?.find((item) => item.location.location_reference === reference);
   return match?.location.location_id ?? null;
 }
@@ -466,12 +474,15 @@ export async function findOrProvisionBlLocation(loc: {
   zip?: string | null;
   phone?: string | null;
   website?: string | null;
-}): Promise<number> {
+}, requireNew = false, categoryId?: number): Promise<number> {
   // Our UUID is a valid BL location_reference (letters, numbers, hyphens only)
   const reference = loc.id;
 
-  const existing = await findBlLocationByReference(reference);
-  if (existing) return existing;
+  const existing = await findBlLocationByReference(reference, requireNew);
+  if (existing) {
+    if (requireNew) throw new Error('Existing provider location requires details review before automation');
+    return existing;
+  }
 
   // Validate required fields before attempting to create
   if (!loc.address) throw new Error('Location requires an address to register with BrightLocal');
@@ -490,14 +501,15 @@ export async function findOrProvisionBlLocation(loc: {
     address,
     telephone: loc.phone,
     // 740 = valid general category in BL management API (confirmed via API)
-    business_category_id: 740,
+    business_category_id: categoryId ?? 740,
     urls: { website_url: loc.website },
   };
 
   const res = await blDataFetch('/manage/v1/locations', {
     method: 'POST',
+    signal: AbortSignal.timeout(30000),
     body: JSON.stringify(body),
-  });
+  }, !requireNew);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`BrightLocal createBlLocation failed: ${res.status} ${text}`);
@@ -541,6 +553,7 @@ export interface CbCampaignStatus {
   campaignId: string | number;
   status: string;
   locationId: number;
+  safeUnpaidDraft: boolean;
   citations: Array<{
     domain: string;
     status: string;
@@ -596,7 +609,7 @@ async function findExistingCbCampaign(blLocationId: number): Promise<string | nu
 export async function getCbCampaignLookup(campaignId: string): Promise<CbLookupResult> {
   const [lookupRes, campaignRes] = await Promise.all([
     blDataFetch(`/manage/v1/citation-builder/${encodeURIComponent(campaignId)}/lookup`),
-    blDataFetch(`/manage/v1/citation-builder?query=${encodeURIComponent(campaignId)}`),
+    blDataFetch(`/manage/v1/citation-builder/${encodeURIComponent(campaignId)}`),
   ]);
 
   if (!lookupRes.ok) {
@@ -615,11 +628,10 @@ export async function getCbCampaignLookup(campaignId: string): Promise<CbLookupR
 
   let availableCitations: string[] = [];
   if (campaignRes.ok) {
-    const campaignList = (await campaignRes.json()) as {
-      items?: Array<{ campaign_id: number; available_citations?: string[] }>;
+    const campaign = (await campaignRes.json()) as {
+      campaign_id?: number; available_citations?: string[];
     };
-    const match = campaignList.items?.find((i) => String(i.campaign_id) === String(campaignId));
-    availableCitations = match?.available_citations ?? [];
+    if (String(campaign.campaign_id) === String(campaignId)) availableCitations = campaign.available_citations ?? [];
   }
 
   return {
@@ -648,6 +660,7 @@ export async function confirmCbCampaign(
 ): Promise<void> {
   const res = await blDataFetch(`/manage/v1/citation-builder/${encodeURIComponent(campaignId)}/confirm`, {
     method: 'PUT',
+    signal: AbortSignal.timeout(30000),
     body: JSON.stringify({
       package_id: opts.packageId,
       citations: opts.citations,
@@ -657,11 +670,44 @@ export async function confirmCbCampaign(
       notes: opts.notes,
       express: opts.express ?? false,
     }),
-  });
+  }, false); // A paid request is never automatically retried, including HTTP 429.
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`BrightLocal confirmCbCampaign failed: ${res.status} ${text}`);
   }
+}
+
+/** Exact category labels only: the search endpoint ranks fuzzy matches, which
+ * must not silently assign an unrelated industry to an automated order. */
+export async function getExactBlBusinessCategory(industry: string): Promise<number | null> {
+  const response = await blDataFetch(`/manage/v1/business-categories/USA?query=${encodeURIComponent(industry)}`);
+  if (!response.ok) throw new Error('Business category lookup unavailable');
+  const data = await response.json() as { items?: Array<{ id?: number; name?: string }> };
+  const matches = (data.items ?? []).filter(category => category.name?.trim().toLowerCase() === industry.trim().toLowerCase() && Number.isInteger(category.id) && category.id! > 0);
+  return matches.length === 1 ? matches[0].id! : null;
+}
+
+interface CbCampaignResponse {
+  campaign_id?: number;
+  location_id?: number;
+  campaigns?: Array<{ campaign_id?: string; status?: string; paid?: boolean; citations_ordered?: number;
+    publishers?: unknown[]; citations?: Array<{ domain?: string; status?: string; profile_url?: string }> }>;
+}
+
+/** Documented Management API response: order status and citations are nested
+ * in campaigns[], never top-level. No credentials or notes are returned. */
+export function parseCbCampaign(data: CbCampaignResponse, campaignId: string): CbCampaignStatus {
+  const orders = data.campaigns ?? [];
+  const primary = orders.find(order => String(order.campaign_id) === String(data.campaign_id));
+  const safeUnpaidDraft = orders.length === 1 && !!primary && primary.paid === false && primary.status === 'saved'
+    && primary.citations_ordered === 0 && Array.isArray(primary.citations) && primary.citations.length === 0
+    && Array.isArray(primary.publishers) && primary.publishers.length === 0;
+  return { campaignId: data.campaign_id ?? campaignId, locationId: data.location_id ?? 0,
+    status: primary?.status ?? 'unknown', safeUnpaidDraft,
+    citations: orders.flatMap(order => (order.citations ?? []).map(citation => ({
+      domain: citation.domain ?? '', status: citation.status ?? '', listingUrl: citation.profile_url,
+    }))),
+  };
 }
 
 export async function getCbCampaign(campaignId: string, page = 1): Promise<CbCampaignStatus> {
@@ -672,28 +718,5 @@ export async function getCbCampaign(campaignId: string, page = 1): Promise<CbCam
     const text = await res.text().catch(() => '');
     throw new Error(`BrightLocal getCbCampaign failed: ${res.status} ${text}`);
   }
-  const data = (await res.json()) as {
-    campaign_id?: number;
-    status?: string;
-    location_id?: number;
-    citations?: Array<{
-      domain?: string;
-      status?: string;
-      listing_url?: string;
-      submitted_at?: string;
-      live_at?: string;
-    }>;
-  };
-  return {
-    campaignId: data.campaign_id ?? campaignId,
-    status: data.status ?? 'unknown',
-    locationId: data.location_id ?? 0,
-    citations: (data.citations ?? []).map((c) => ({
-      domain: c.domain ?? '',
-      status: c.status ?? '',
-      listingUrl: c.listing_url,
-      submittedAt: c.submitted_at,
-      liveAt: c.live_at,
-    })),
-  };
+  return parseCbCampaign(await res.json() as CbCampaignResponse, campaignId);
 }

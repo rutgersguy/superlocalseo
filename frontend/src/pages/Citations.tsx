@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ListingDetailsConfirmation from '../components/ListingDetailsConfirmation';
 import useSWR from 'swr';
 import { Link } from 'react-router-dom';
 import { useClient } from '../hooks/useClient';
@@ -351,6 +352,8 @@ export default function Citations() {
           Failed to load citation data. Please refresh.
         </div>
       )}
+
+      <ListingDetailsConfirmation />
 
       {/* Tab bar */}
       <div className="flex gap-1 border-b border-gray-200">

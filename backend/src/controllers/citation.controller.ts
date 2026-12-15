@@ -12,6 +12,7 @@ import {
 } from '../services/brightlocal.service';
 import { citationHistory, napVerdict } from '../services/measurement.service';
 import { logger } from '../utils/logger';
+import { confirmListingDetails, confirmationIsCurrent, listingDetailsHash, listingDetailsSnapshot } from '../services/listing_confirmation.service';
 
 export const listQuerySchema = z.object({
   locationId: z.string().uuid().optional(),
@@ -201,6 +202,8 @@ export async function createCampaign(req: Request, res: Response, next: NextFunc
 export async function getCampaignLookup(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { campaignId } = req.params;
+    const campaign = await getCbCampaign(campaignId);
+    if (!await db('active_locations as locations').where({ client_id: req.clientId, brightlocal_location_id: campaign.locationId }).first()) { err(res, 'Campaign not found', 404, 'NOT_FOUND'); return; }
     const result = await getCbCampaignLookup(campaignId);
     ok(res, result);
   } catch (e) {
@@ -243,10 +246,38 @@ export async function getCampaignStatus(req: Request, res: Response, next: NextF
   try {
     const { campaignId } = req.params;
     const campaign = await getCbCampaign(campaignId);
+    if (!await db('active_locations as locations').where({ client_id: req.clientId, brightlocal_location_id: campaign.locationId }).first()) { err(res, 'Campaign not found', 404, 'NOT_FOUND'); return; }
     ok(res, campaign);
   } catch (e) {
     next(e);
   }
+}
+
+export async function listingSetup(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const client = await db('clients').where({ id: req.clientId }).first();
+    const locations = await db('active_locations as locations').where({ client_id: req.clientId }).orderBy('created_at');
+    const confirmations = await db('citation_listing_confirmations').where({ client_id: req.clientId });
+    const states = await db('citation_listing_automation').where({ client_id: req.clientId });
+    ok(res, { canConfirm: client.user_id === req.userId, locations: locations.map(location => {
+      const details = listingDetailsSnapshot(location, client);
+      const confirmation = confirmations.find(row => row.location_id === location.id);
+      const state = states.find(row => row.location_id === location.id);
+      return { locationId: location.id, details, detailsHash: listingDetailsHash(details),
+        confirmed: confirmationIsCurrent(confirmation, location, client), confirmedAt: confirmation?.confirmed_at ?? null,
+        status: state?.status ?? 'waiting_payment' };
+    }) });
+  } catch (error) { next(error); }
+}
+
+const detailsConfirmationSchema = z.object({ locationId: z.string().uuid(), detailsHash: z.string().regex(/^[a-f0-9]{64}$/), confirmed: z.literal(true) }).strict();
+export async function confirmDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const parsed = detailsConfirmationSchema.safeParse(req.body);
+    if (!parsed.success) { err(res, 'Review and confirm the saved business details.', 400, 'VALIDATION_ERROR'); return; }
+    await confirmListingDetails(req.clientId, parsed.data.locationId, req.userId, parsed.data.detailsHash);
+    ok(res, { confirmed: true });
+  } catch (error) { next(error); }
 }
 
 // Legacy no-op — kept for route compatibility; new submissions tracked via getCampaignStatus
@@ -312,7 +343,7 @@ export async function history(req: Request, res: Response, next: NextFunction): 
 // and syncs per-citation status back to citation_submissions.
 export async function pollSubmissions(): Promise<void> {
   const pending = await db('citation_submissions')
-    .whereIn('status', ['pending', 'submitted'])
+    .whereIn('status', ['pending', 'to_do', 'submitted', 'pending_approval'])
     .whereNotNull('bl_submission_id')
     .select('bl_submission_id', 'location_id', 'client_id')
     .groupBy('bl_submission_id', 'location_id', 'client_id') as Array<{ bl_submission_id: string; location_id: string; client_id: string }>;

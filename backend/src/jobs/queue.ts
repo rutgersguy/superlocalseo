@@ -11,6 +11,8 @@ import { processAudits } from './audits.job';
 import { processGeoGrid } from './geogrid.job';
 import { processCitationBuilder } from './citations_builder.job';
 import { processTrialReminder } from './trial_reminder.job';
+import { processGoogleOnboarding } from './google_onboarding.job';
+import { processOnboardingReminders } from './onboarding_reminders.job';
 import { processAiVisibility } from './ai_visibility.job';
 import { sendJobFailureAlert } from '../services/email.service';
 
@@ -36,8 +38,29 @@ export const geoGridQueue = new Queue('geo-grid', { connection });
 export const citationBuilderQueue = new Queue('citation-builder', { connection });
 export const trialReminderQueue = new Queue('trial-reminder', { connection });
 export const aiVisibilityQueue = new Queue('ai-visibility', { connection });
+export const googleOnboardingQueue = new Queue('google-onboarding', { connection });
+export const onboardingRemindersQueue = new Queue('onboarding-reminders', { connection });
+export const initialListingAutomationQueue = new Queue('initial-listing-automation', { connection });
 
 export async function startWorkers(): Promise<void> {
+  if (process.env.ONBOARDING_AUTOMATION_ENABLED === 'true') {
+    const googleWorker = new Worker('google-onboarding', processGoogleOnboarding, { connection, concurrency: 1 });
+    const reminderWorker = new Worker('onboarding-reminders', processOnboardingReminders, { connection, concurrency: 1 });
+    for (const worker of [googleWorker, reminderWorker]) {
+      worker.on('error', () => logger.error('Onboarding worker unavailable'));
+      worker.on('failed', job => logger.error('Onboarding job failed', { jobId: job?.id }));
+    }
+    await googleOnboardingQueue.add('hourly-check', {}, { repeat: { pattern: '0 * * * *', tz: 'UTC' } });
+    await onboardingRemindersQueue.add('hourly-reminders', {}, { repeat: { pattern: '20 * * * *', tz: 'UTC' } });
+  }
+  if (process.env.INITIAL_LISTING_AUTOMATION_ENABLED === 'true') {
+    const modulePath = './initial_listings.job';
+    const { processInitialListingAutomation } = await import(modulePath);
+    const listingWorker = new Worker('initial-listing-automation', processInitialListingAutomation, { connection, concurrency: 1 });
+    listingWorker.on('error', () => logger.error('Listing onboarding worker unavailable'));
+    listingWorker.on('failed', job => logger.error('Listing onboarding job failed', { jobId: job?.id }));
+    await initialListingAutomationQueue.add('hourly-check', {}, { repeat: { pattern: '10 * * * *', tz: 'UTC' } });
+  }
   const initialWorker = new Worker('initial-scans', async job => job.name === 'reconcile' ? reconcileInitialScans() : processInitialScans(job), { connection, concurrency: 1 });
   initialWorker.on('error', e => logger.error('Initial scans worker error', { error: e.message }));
   await initialScansQueue.add('reconcile', {}, { repeat: { pattern: '* * * * *' } });

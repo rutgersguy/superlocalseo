@@ -6,7 +6,7 @@ import useSWR from 'swr';
 import { Mail, Upload, ChevronDown, ChevronUp, AlertCircle, UserX, Plus, X } from 'lucide-react';
 import { fetcher } from '../services/api';
 import CampaignSetupRequest from '../components/CampaignSetupRequest';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 interface Campaign {
   id: string;
@@ -248,7 +248,8 @@ function UnsubscribedSection() {
 export default function Campaigns() {
   const { data, error, isLoading, mutate } = useSWR<CampaignsResponse>('/campaigns', fetcher, { shouldRetryOnError: false });
   const { data: creditsData } = useSWR<CreditsResponse>('/campaigns/credits', fetcher, { refreshInterval: 60_000 });
-  const [showNewCampaign, setShowNewCampaign] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [showNewCampaign, setShowNewCampaign] = useState(searchParams.get('setup') === 'true');
 
   const campaigns = data?.data?.campaigns ?? [];
   const credits = creditsData?.data;

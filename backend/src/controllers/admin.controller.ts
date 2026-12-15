@@ -273,8 +273,8 @@ const JOB_QUEUE_MAP: Record<string, { queue: typeof rankingsQueue; jobName: stri
 
 export async function citationsOverview(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const [credits, submissions, orders] = await Promise.all([
-      getCbCredits(),
+    const [credits, submissions, orders, listingReview] = await Promise.all([
+      getCbCredits().catch(() => null),
       db('citation_submissions as cs')
         .join('clients as cl', 'cs.client_id', 'cl.id')
         .join('active_locations as l', 'cs.location_id', 'l.id')
@@ -290,6 +290,10 @@ export async function citationsOverview(req: Request, res: Response, next: NextF
         .join('clients as cl', 'co.client_id', 'cl.id')
         .select('co.status', 'co.credits_reserved', 'co.campaign_id', 'l.name as locationName', 'cl.business_name as clientName')
         .orderBy('co.created_at', 'desc').limit(200),
+      db('citation_listing_automation as automation').join('active_locations as l', 'automation.location_id', 'l.id')
+        .join('clients as cl', 'automation.client_id', 'cl.id').whereIn('automation.status', ['needs_review', 'awaiting_submission'])
+        .select('automation.location_id', 'automation.reason_code', 'automation.evidence', 'automation.state_since', 'l.name as locationName', 'cl.business_name as clientName')
+        .orderBy('automation.state_since').limit(200),
     ]);
 
     const byStatus = (submissions as Array<{ status: string }>).reduce<Record<string, number>>((acc, s) => {
@@ -297,7 +301,7 @@ export async function citationsOverview(req: Request, res: Response, next: NextF
       return acc;
     }, {});
 
-    ok(res, { credits, submissions, byStatus, orders });
+    ok(res, { credits, submissions, byStatus, orders, listingReview });
   } catch (e) {
     next(e);
   }
