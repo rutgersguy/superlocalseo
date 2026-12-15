@@ -5,12 +5,13 @@ interface SetupRow { requiredTemplateVersion: string; mappingReady?: boolean; st
 const checks = { identity: 'I matched this campaign to the business and provider location above.', equalAccess: 'All ratings offer the same public-review link and prominence.', optionalFeedback: 'Private feedback is optional and does not block public reviews.', sender: 'The email sender and reply-to details belong to this business.', optOut: 'Opt-out and duplicate handling are configured.', schedule: 'The send window and conservative follow-up schedule are configured.', noEnrollment: 'Applying this template did not enroll contacts or send messages.' };
 function VerificationForm({ row, onSaved }: { row: SetupRow; onSaved: () => Promise<unknown> }) {
   const [status, setStatus] = useState('in_progress'); const [note, setNote] = useState('');
+  const [customerAction, setCustomerAction] = useState('');
   const [campaignId, setCampaignId] = useState(''); const [placeId, setPlaceId] = useState('');
   const [proof, setProof] = useState<Record<string, boolean>>({}); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   async function save(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMessage('');
     try {
-      const result = await apiFetch<{ success: boolean; error?: { message: string } }>(`/admin/campaign-setup/${row.id}`, { method: 'PATCH', body: JSON.stringify({ revision: row.revision, status, note,
+      const result = await apiFetch<{ success: boolean; error?: { message: string } }>(`/admin/campaign-setup/${row.id}`, { method: 'PATCH', body: JSON.stringify({ revision: row.revision, status, note, customerAction: status === 'blocked' ? customerAction || null : null,
         ...(status === 'verified' ? { proof: { ...proof, campaignId, googlePlaceId: placeId, templateVersion: row.requiredTemplateVersion } } : {}) }) });
       if (!result.success) throw new Error(result.error?.message ?? 'Could not save setup record');
       await onSaved(); setMessage('Setup record saved. No messages were sent.');
@@ -19,6 +20,7 @@ function VerificationForm({ row, onSaved }: { row: SetupRow; onSaved: () => Prom
   return <details className="text-sm"><summary className="cursor-pointer font-medium">Update setup / record verification</summary>
     <form onSubmit={save} className="mt-3 space-y-3">
       <label className="block">New setup status<select aria-label="New setup status" value={status} onChange={e => setStatus(e.target.value)} className="block w-full rounded-lg border-slate-300"><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="requested">Reopen request</option><option value="verified">Record email setup verification</option></select></label>
+      {status === 'blocked' && <label className="block">Who needs to act?<select value={customerAction} onChange={e => setCustomerAction(e.target.value)} className="block w-full rounded-lg border-slate-300"><option value="">Our team — no customer reminder</option><option value="sender">Customer: sender name and email</option><option value="reply_to">Customer: reply-to email</option><option value="google_verification">Customer: Google verification (confirmed by inspection)</option></select><span className="text-xs text-slate-500">Choose a customer task only after confirming it is the current blocker. Setup emails, when enabled, start after 48 hours.</span></label>}
       {status === 'verified' && <>
         <p>Template: {row.requiredTemplateVersion}. Verification records your inspection at this time; it does not prove delivery or automatically detect changes made in the provider dashboard.</p>
         {(row.locationCount !== 1 && !row.mappingReady) && <p role="alert">This branch needs a current provider mapping inspection before campaign verification. Record a blocked status and the required reconciliation.</p>}

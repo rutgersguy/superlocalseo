@@ -15,6 +15,9 @@ interface ReadinessRow {
   };
   provisioning: { status: string; credentialStatus: string };
   google: { currentStatus: 'unknown' | 'source_conflict'; historicalSelection: string; historicalSelectedAt: string | null; reason: string };
+  onboardingCheck?: null | { status: string; reason: string; reasonCode: string; checkedAt: string;
+    confirmationSnapshot: string | null; humanVerification: null | { actorId: string; confirmedAt: string };
+    evidence: { actor: string; localImportStatus: string; googleIdentity: string } };
   reviewSync: { status: string; firstSuccessAt: string | null; firstSuccessStatus: string; lastSuccessAt: string | null; sourceCount: number | null; storedCount: number | null };
   campaign: {
     status: string; requestId: string | null; verifiedAt: string | null; campaignName: string | null;
@@ -55,6 +58,30 @@ const linkClass = 'text-sm font-medium text-brand-700 underline';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div><dt className="text-slate-500">{label}</dt><dd className="break-words [overflow-wrap:anywhere]">{children}</dd></div>;
+}
+
+function GoogleConfirmationForm({ row, onSaved }: { row: ReadinessRow; onSaved: () => Promise<unknown> }) {
+  const [placeId, setPlaceId] = useState(''); const [note, setNote] = useState('');
+  const [checked, setChecked] = useState(false); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
+  if (row.onboardingCheck?.reasonCode !== 'provider_identity_unavailable' || !row.onboardingCheck.confirmationSnapshot || !row.googlePlaceId) return null;
+  async function confirm(event: FormEvent) {
+    event.preventDefault(); if (busy || !checked) return; setBusy(true); setMessage('');
+    try {
+      const response = await apiFetch<{ success: boolean; error?: { message?: string } }>(`/admin/onboarding/google/${row.locationId}/confirm`, { method: 'POST',
+        body: JSON.stringify({ snapshot: row.onboardingCheck!.confirmationSnapshot, googlePlaceId: placeId, note,
+          identityConfirmed: true, ownershipConfirmed: true, upstreamImportCompleted: true }) });
+      if (!response.success) throw new Error(response.error?.message ?? 'Could not record the inspection.');
+      await onSaved(); setMessage('Manual Google inspection recorded.');
+    } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); }
+  }
+  return <details className="text-sm"><summary className="cursor-pointer font-medium">Record manual Google inspection</summary><form onSubmit={confirm} className="mt-3 space-y-3">
+    <p>Inspect the attached business in the provider dashboard. This records your human verification of evidence the API does not supply.</p>
+    <label className="block">Inspected Google Place ID<input required value={placeId} onChange={e => setPlaceId(e.target.value)} className="block w-full rounded-lg border-slate-300" /></label>
+    <label className="flex items-start gap-2"><input type="checkbox" required checked={checked} onChange={e => setChecked(e.target.checked)} /><span>I matched the business name and exact Place ID, confirmed customer ownership, and checked that the upstream review import completed for this selected profile.</span></label>
+    <label className="block">Inspection note<textarea required minLength={10} maxLength={2000} value={note} onChange={e => setNote(e.target.value)} className="block w-full rounded-lg border-slate-300" /></label>
+    <button disabled={busy || !checked || placeId !== row.googlePlaceId} className={buttonClass}>{busy ? 'Recording…' : 'Record human verification'}</button>
+    {message && <p role="status">{message}</p>}
+  </form></details>;
 }
 
 function RecoveryForm({ row, onRecovered, unavailable, intent, onIntentChange }: {
@@ -209,6 +236,9 @@ export default function AdminReadiness() {
             <Fact label="Stored reviews for this location">{row.reviewSync.storedCount ?? 'Unknown'}</Fact>
           </dl>
           <p className="text-xs text-slate-600">{row.google.reason}</p>
+          {row.onboardingCheck && <div className="rounded-lg border border-slate-200 p-3 text-sm"><p className="font-medium">Agent check: {statusLabel(row.onboardingCheck.status)}</p><p>{row.onboardingCheck.reason}</p><p className="text-xs text-slate-500">{row.onboardingCheck.evidence.actor} · {stamp(row.onboardingCheck.checkedAt)} · {statusLabel(row.onboardingCheck.reasonCode)}</p></div>}
+          {row.onboardingCheck?.humanVerification && <p className="text-xs text-slate-500">Last human inspection: {stamp(row.onboardingCheck.humanVerification.confirmedAt)} · Operator {row.onboardingCheck.humanVerification.actorId}</p>}
+          <GoogleConfirmationForm key={`${row.locationId}-${row.onboardingCheck?.confirmationSnapshot ?? 'unavailable'}`} row={row} onSaved={mutate} />
         </section>
         <section className="min-w-0 space-y-2"><h4 className="text-sm font-semibold text-slate-900">Campaign setup</h4>
           <dl className="space-y-2 text-sm">

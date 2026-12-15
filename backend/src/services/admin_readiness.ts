@@ -8,6 +8,7 @@ import { googleReviewSourceState } from './google_review_source';
 import { reviewSyncView } from './review_sync_view';
 import { setupView, mappedCampaignClient, CAMPAIGN_TEMPLATE_VERSION } from './campaign_verification';
 import { decrypt } from '../utils/crypto';
+import { currentGoogleOnboardingCheck, googleConfirmationSnapshot } from './google_onboarding';
 
 export async function readinessContext(location: any, query: Knex | Knex.Transaction = db) {
   const client = await query('clients').where({ id: location.client_id }).first();
@@ -60,6 +61,21 @@ export async function locationReadiness(location: any, email: string) {
   const lastRecovery = await db('admin_readiness_recovery_events').where({ location_id: location.id, client_id: client.id }).orderBy('created_at', 'desc').first();
   const credentialStatus = integration?.status === 'connected' && integration.api_key_encrypted ? context.credentialCurrent ? 'available' : 'stale' : integration?.status === 'disconnected' ? 'disconnected' : 'missing';
   const unresolvedTasks: string[] = [];
+  const storedGoogleCheck = await db('google_onboarding_checks').where({ location_id: location.id, client_id: client.id }).first();
+  const currentGoogleCheck = storedGoogleCheck ? await currentGoogleOnboardingCheck(client.id, location.id) : null;
+  const googleImportCurrent = reviewSync.status === 'succeeded' && reviewSync.lastSuccessAt && storedGoogleCheck?.evidence?.selectedAt
+    && new Date(reviewSync.lastSuccessAt) >= new Date(storedGoogleCheck.evidence.selectedAt);
+  const googleCheck = storedGoogleCheck && (!currentGoogleCheck || storedGoogleCheck.status === 'manually_verified' && !googleImportCurrent)
+    ? { ...storedGoogleCheck, status: 'needs_reverification', reason_code: 'evidence_changed',
+      reason: 'Business identity, provider mapping, review source or import evidence changed. Refresh the connection check and inspect the current business before confirming again.' }
+    : storedGoogleCheck;
+  const googleSync = route ? await db('review_sync_state').where({ client_id: client.id, provider_location_id: route.providerLocationId }).first() : null;
+  if (googleCheck && ['escalated', 'needs_reverification'].includes(googleCheck.status)) unresolvedTasks.push(googleCheck.reason);
+  const uncertainEmails = await db('onboarding_deliveries as d').join('onboarding_stalls as s', 's.id', 'd.stall_id')
+    .where('s.location_id', location.id).where(b => b.where('d.status', 'uncertain')
+      .orWhere(b => b.whereIn('d.status', ['sending', 'retryable']).where('d.first_attempt_at', '<', new Date(Date.now() - 23 * 3600000))))
+    .select('d.id', 'd.status', 's.step', 'd.first_attempt_at');
+  if (uncertainEmails.length) unresolvedTasks.push('An onboarding email has an unconfirmed outcome. Inspect the delivery receipt; do not resend outside the provider idempotency window.');
   if (!route) unresolvedTasks.push('Inspect and save the provider mapping; do not repeat an ambiguous external creation.');
   if (credentialStatus !== 'available' || client.emr_provisioning_status !== 'provisioned') unresolvedTasks.push('Restore customer integration credentials after checking this location’s mapping.');
   if (source.conflict) unresolvedTasks.push(source.message);
@@ -78,6 +94,12 @@ export async function locationReadiness(location: any, email: string) {
     provisioning: { status: client.emr_provisioning_status, credentialStatus },
     google: { currentStatus: source.conflict ? 'source_conflict' : 'unknown', historicalSelection: 'not_checked', historicalSelectedAt: null,
       reason: source.conflict ? source.message : 'Historical Google selection is checked in the customer connection flow. Selection and imported reviews do not prove current Google authorization.' },
+    onboardingCheck: googleCheck ? { status: googleCheck.status, phase: googleCheck.phase, reason: googleCheck.reason,
+      reasonCode: googleCheck.reason_code, checkedAt: googleCheck.checked_at, evidence: googleCheck.evidence,
+      confirmationSnapshot: currentGoogleCheck && googleImportCurrent && googleSync && googleCheck.phase === 'profile_selected'
+        && ['provider_identity_unavailable', 'operator_verified'].includes(googleCheck.reason_code) ? googleConfirmationSnapshot(googleCheck, googleSync) : null,
+      humanVerification: googleCheck.human_verification ? { actorId: googleCheck.human_verification.actorId, confirmedAt: googleCheck.human_verification.confirmedAt } : null } : null,
+    onboardingEmailExceptions: uncertainEmails,
     reviewSync: { ...reviewSync, firstSuccessAt: null, firstSuccessStatus: 'not_recorded' }, campaign,
     report: report ? { scope: 'customer', id: report.id, status: report.status, emailStatus: report.email_status,
       generatedAt: report.generated_at, periodMonth: report.period_month, periodYear: report.period_year } : null,

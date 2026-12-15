@@ -135,6 +135,9 @@ export async function processReviews(_job: Job): Promise<void> {
       return true;
       });
       if (!committed) { superseded = true; continue; }
+      // The hourly sweep recovers a missed enqueue after a process/Redis failure.
+      const { enqueueGoogleOnboarding } = await import('../services/google_onboarding');
+      await enqueueGoogleOnboarding(integration.client_id, route.localLocationId).catch(() => undefined);
       reviewCount += reviews.length;
       lastReviewSyncAt = now;
       const emrOrgId = Number(route.organizationId);

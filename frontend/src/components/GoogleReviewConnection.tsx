@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { apiFetch, fetcher } from '../services/api';
+import { useSearchParams } from 'react-router-dom';
 
 interface ConnectionState {
   phase: string;
@@ -27,8 +28,10 @@ const descriptions: Record<string, [string, string]> = {
 export default function GoogleReviewConnection() {
   const { data: locationData, error: locationError, isLoading: locationsLoading, mutate: refreshLocations } = useSWR<{ data: Array<{ id: string; name: string }> }>('/locations', fetcher);
   const locations = locationData?.data ?? [];
-  const [locationId, setLocationId] = useState('');
-  const selectedId = locationId || (locations.length === 1 ? locations[0].id : '');
+  const [locationId, setLocationId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const linkedLocation = locations.find(l => l.id === searchParams.get('locationId'))?.id ?? '';
+  const selectedId = locationId ?? (linkedLocation || (locations.length === 1 ? locations[0].id : ''));
   const locationQuery = selectedId ? '?locationId=' + encodeURIComponent(selectedId) : '';
   const needsSelection = locations.length > 1 && !selectedId;
   const locationUnavailable = !locationData || Boolean(locationError);
@@ -100,7 +103,7 @@ export default function GoogleReviewConnection() {
   const link = blocked ? null : readyUrl ?? state?.connectUrl;
   return <section aria-label="Google review connection" className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
     <h3 className="font-semibold text-slate-900">Google review connection</h3>
-    {locations.length > 1 && <label className="block text-sm">Business location<select value={locationId} onChange={e => setLocationId(e.target.value)} disabled={working || syncing} className="block w-full rounded-lg border-slate-300"><option value="">Select a location</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+    {locations.length > 1 && <label className="block text-sm">Business location<select value={selectedId} onChange={e => setLocationId(e.target.value)} disabled={working || syncing} className="block w-full rounded-lg border-slate-300"><option value="">Select a location</option>{locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
     <p className="text-sm font-medium text-slate-800" role="status">{locationError ? 'Unable to load business locations' : locationsLoading ? 'Loading business locations…' : needsSelection ? 'Select a business location' : isLoading ? 'Checking connection…' : statusError ? 'Unable to check connection status' : title}</p>
     <p className="text-sm text-slate-600">{locationError ? 'Retry the status check to load your locations before connecting Google.' : statusError ? 'Your existing data is retained. Retry the status check or reconnect if access needs renewing.' : description}</p>
     {state?.reviewCount !== null && state?.reviewCount !== undefined && <p className="text-sm text-slate-600">{state.reviewCount} Google review{state.reviewCount === 1 ? '' : 's'} imported through this connection.</p>}

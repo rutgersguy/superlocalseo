@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import onboardingRouter from './onboarding';
 import collectionRouter from './collection';
 import prospectReportsRouter from './prospect_reports';
 import healthRouter from './health';
@@ -29,6 +30,7 @@ import aiVisibilityRouter from './ai_visibility';
 import { enforcePlanGate } from '../middleware/requireProPlan';
 
 const router = Router();
+router.use('/onboarding', onboardingRouter);
 
 // Public / always-accessible routes
 router.use('/collection', collectionRouter);

@@ -13,7 +13,13 @@ import { listProviderMappings, updateProviderMapping } from '../controllers/prov
 
 import { adminHistory } from '../controllers/campaign_history.controller';
 import { listReadiness, recoverReadiness } from '../controllers/admin_readiness.controller';
+import { previewOnboardingReminders } from '../services/onboarding_reminders';
+import { confirmGoogleOnboarding } from '../controllers/google_onboarding.controller';
 const router = Router();
+router.post('/onboarding/google/:locationId/confirm', requireAdmin, confirmGoogleOnboarding);
+router.get('/onboarding-preview', requireAdmin, async (_req, res, next) => {
+  try { res.setHeader('Cache-Control', 'no-store'); res.json({ success: true, data: await previewOnboardingReminders() }); } catch (e) { next(e); }
+});
 router.get('/readiness', requireAdmin, listReadiness);
 router.post('/readiness/:locationId/recover', requireAdmin, recoverReadiness);
 router.get('/campaign-invitations', requireAdmin, adminHistory);

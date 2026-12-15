@@ -308,24 +308,19 @@ export interface EMRReviewSource {
 }
 
 /**
- * Lists the review sources actually ATTACHED to a location.
- *
- * This — not `completed_oauth_at` — is the real test of whether a client's Google profile is
- * linked. Observed 2026-07-14: a client completed the Google consent screen (EMR recorded
- * `completed_oauth_at`), but EMR then failed to reach Google to list their profiles ("We could
- * not reach Google"), so NO source was ever attached and no review could ever sync. The OAuth
- * flag said connected; reality said otherwise. Trust the attached source.
+ * Lists writable custom/testimonial sources scoped to a location. The official
+ * contract does NOT expose the attached Google profile, its Place ID, verification
+ * state or upstream import progress here. Source names must never establish identity.
  */
 export async function listReviewSources(apiKey: string, locationId: number): Promise<EMRReviewSource[]> {
   const res = await emrFetch(`/reviews/sources?location_id=${encodeURIComponent(String(locationId))}`, apiKey);
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`EMR listReviewSources failed: ${res.status} ${body}`);
+    throw new Error(`EMR listReviewSources failed: ${res.status}`);
   }
   const json = await res.json() as { data?: Array<{ id?: number; name?: string }> };
-  return (json.data ?? [])
-    .filter((s) => s.id != null)
-    .map((s) => ({ id: s.id as number, name: s.name ?? '' }));
+  if (!Array.isArray(json.data) || json.data.some(s => !Number.isSafeInteger(s.id) || typeof s.name !== 'string'))
+    throw new Error('Invalid writable source response');
+  return json.data.map(s => ({ id: s.id!, name: s.name! }));
 }
 
 export interface EMROrganization {
